@@ -1,5 +1,6 @@
 """Uses the app like a person would, with a virtual hub."""
 
+import asyncio
 import zipfile
 
 import pytest
@@ -447,3 +448,52 @@ def test_go_to_definition(window, word, expected):
         assert pages == [expected]
     else:
         wait_until(lambda: window.toaster.get("definition"))
+
+
+async def measure(hub):
+    for i in range(20):
+        hub.print(f"time: {i * 100} speed: {i} angle: {-i}\r\n")
+        await asyncio.sleep(0.005)
+
+
+def test_graph(bluez, window, tmp_path, monkeypatch):
+    hub = bluez.add_hub()
+    hub.program = measure
+    window._storage.write("main.py", "")
+    window.editor_panel.open("main.py")
+    connect(window)
+    window._graph_button.click()
+    graph, plot = window.graph, window.graph.plot
+    assert graph.isVisible() and not graph._save.isEnabled()
+
+    def run():
+        wait_until(window.run_button.isEnabled)
+        window.run_program()
+        wait_until(lambda: not window.telemetry.rows)
+        wait_until(lambda: len(window.telemetry.rows) == 20)
+
+    run()
+    wait_until(lambda: list(graph._items) == ["speed", "angle"])
+    assert plot.view() == (0, 1.9)
+    window._terminal_button.click()
+    assert window.terminal.isHidden() and graph.isVisible()
+
+    # the value at the mouse
+    area = plot._area().toRect()
+    QTest.mouseMove(plot, area.center())
+    wait_until(lambda: graph._items["speed"].value in ("9", "10"))
+    graph._items["angle"].click()
+    assert plot.hidden == {"angle"}
+    graph._separate.click()
+    plot._set_view(0.5, 1)
+    assert plot.view() == (0.5, 1.5)
+    window.grab()
+
+    monkeypatch.setattr(window, "_ask_where_to_save", lambda *_: tmp_path / "numbers.csv")
+    graph._save.click()
+    assert (tmp_path / "numbers.csv").read_text().splitlines()[2] == "0.100,1,-1"
+    # each run starts over
+    run()
+    graph._clear.click()
+    wait_until(lambda: not graph._items)
+    assert plot.view() == (0, 1)

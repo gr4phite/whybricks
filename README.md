@@ -27,8 +27,27 @@ files* in Pybricks Code can be imported.
 
 Programs can import modules from their own folder and from the main folder of the project.
 
+*Run* starts the open file. To always start the same one, right-click it in the file list and choose *Main program*.
+
 If the project is a git repository, its branch is shown below the file list, with buttons to commit, pull and push.
 This uses the `git` on your computer with your own settings. Merging conflicts is up to you, in a terminal.
+
+## Graphs
+
+Print names and numbers, and the graph button above the terminal shows them as lines:
+
+```python
+from pybricks.tools import StopWatch, wait
+
+watch = StopWatch()
+while True:
+    print("time:", watch.time(), "target:", 300, "speed:", motor.speed())
+    wait(20)
+```
+
+These are normal prints, so the program works the same in Pybricks Code. A line counts if it has nothing but names
+and numbers. `time` is optional and in milliseconds. Without it, the graph uses the time when the numbers arrive,
+which is less precise over Bluetooth. Scroll to zoom, drag to move and double-click to see everything again.
 
 ## Hubs
 
@@ -58,6 +77,7 @@ hub, which can also fail in the ways that real ones do. It needs `dbus-daemon`.
   `session.py` is what the user interface talks to.
 - `whybricks/python`: compiling, and code completion in a separate process.
 - `whybricks/files.py`, `whybricks/git.py`: the open project.
+- `whybricks/telemetry.py`: finds the numbers for graphs in the output.
 - `whybricks/ui`: Qt widgets. Colors are in `theme.py` and icons are drawn in `resources/icons.txt`.
 - `whybricks/resources/en.json`: all texts.
 

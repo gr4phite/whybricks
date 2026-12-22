@@ -3,6 +3,7 @@
 import io
 import logging
 import sys
+import time
 import traceback
 import zipfile
 from datetime import datetime
@@ -28,6 +29,7 @@ from whybricks.python.modules import (
     compile_mpy,
     validate_file_name,
 )
+from whybricks.telemetry import Telemetry
 from whybricks.ui.dialogs import (
     AboutDialog,
     DeleteDialog,
@@ -44,6 +46,7 @@ from whybricks.ui.editor_panel import EditorPanel
 from whybricks.ui.editor_tools import make_template
 from whybricks.ui.firmware_dialog import FirmwareDialog, InstallJob, RestoreJob
 from whybricks.ui.git_panel import GitPanel
+from whybricks.ui.graph import Graph
 from whybricks.ui.installer import Installer
 from whybricks.ui.panels import CameraView, Docs, Explorer, Settings, StatusBar
 from whybricks.ui.projects import ProjectMenu, remember_project
@@ -73,6 +76,8 @@ class MainWindow(QWidget):
         self._runner = runner
         self.session = HubSession(runner, self)
         self.engine = CompletionEngine(self)
+        self._last_runtime = self.session.runtime
+        self._is_new_run = False
         self._known_usb: set[usb.UsbHub] | None = None
         self.projects = ProjectMenu(self, settings)
 
@@ -124,6 +129,9 @@ class MainWindow(QWidget):
         self.camera = CameraView(self._settings)
         self.camera.hide()
         self.terminal = Terminal()
+        self.telemetry = Telemetry(self)
+        self.graph = Graph(self.telemetry)
+        self.graph.hide()
         self.docs = Docs()
         self.docs.hide()
 
@@ -131,6 +139,10 @@ class MainWindow(QWidget):
         self._upper = Splitter(Qt.Orientation.Horizontal)
         self._upper.addWidget(self.editor_panel)
         self._upper.addWidget(self.camera)
+        # terminal | graph
+        self._lower = Splitter(Qt.Orientation.Horizontal)
+        self._lower.addWidget(self.terminal)
+        self._lower.addWidget(self.graph)
         # above the terminal
         self._above = QWidget()
         above = QVBoxLayout(self._above)
@@ -138,7 +150,7 @@ class MainWindow(QWidget):
         above.addWidget(self._upper)
         self._middle = Splitter(Qt.Orientation.Vertical)
         self._middle.addWidget(self._above)
-        self._middle.addWidget(self.terminal)
+        self._middle.addWidget(self._lower)
         # next to the docs
         left = QWidget()
         body = QHBoxLayout()
@@ -153,7 +165,7 @@ class MainWindow(QWidget):
         self._outer = Splitter(Qt.Orientation.Horizontal)
         self._outer.addWidget(left)
         self._outer.addWidget(self.docs)
-        for splitter in (self._upper, self._middle, self._outer):
+        for splitter in (self._upper, self._lower, self._middle, self._outer):
             splitter.setStretchFactor(0, 1)
             splitter.setStretchFactor(1, 0)
 
@@ -166,13 +178,15 @@ class MainWindow(QWidget):
 
         self._docs_button = FloatingButton("manual", self._above)
         self._terminal_button = FloatingButton("console", self._above)
+        self._graph_button = FloatingButton("graph", self._above)
         self._camera_button = FloatingButton("camera", self._above)
-        self._floating = (self._docs_button, self._terminal_button, self._camera_button)
+        self._floating = (self._docs_button, self._terminal_button, self._graph_button, self._camera_button)
         self._above.installEventFilter(self)
 
         for splitter, name, default in (
             (self._upper, "camera", 30),
             (self._middle, "terminal", 20),
+            (self._lower, "graph", 60),
             (self._outer, "docs", 30),
         ):
             splitter.splitterMoved.connect(lambda *_, s=splitter, n=name: self._save_split(s, n))
@@ -183,6 +197,8 @@ class MainWindow(QWidget):
         else:
             self._sidebar.hide()
         self.terminal.setVisible(self._settings.value("window/terminal", True, bool))
+        self.graph.setVisible(self._settings.value("window/graph", False, bool))
+        self._lower.setVisible(not (self.terminal.isHidden() and self.graph.isHidden()))
 
     def _save_split(self, splitter: Splitter, name: str) -> None:
         sizes = splitter.sizes()
@@ -191,7 +207,7 @@ class MainWindow(QWidget):
             self._settings.setValue(f"split/{name}", splitter.share)
 
     def _apply_splits(self) -> None:
-        for splitter in (self._outer, self._middle, self._upper):
+        for splitter in (self._outer, self._middle, self._lower, self._upper):
             total = (
                 splitter.width() if splitter.orientation() == Qt.Orientation.Horizontal else splitter.height()
             )
@@ -199,7 +215,7 @@ class MainWindow(QWidget):
             splitter.setSizes([total - second, second])
 
     def _place_floating(self) -> None:
-        x = self._above.width() - 10 - 40 * 3 - 5 * 2
+        x = self._above.width() - 5 - 45 * len(self._floating)
         if self._docs_button.isVisible() and not self.camera.isVisible():
             bar = self.editor_panel.editor.verticalScrollBar()
             if self.editor_panel.active and bar.isVisible():
@@ -236,9 +252,10 @@ class MainWindow(QWidget):
 
     def _toggle_view(self, view: QWidget, splitter: Splitter) -> None:
         view.setVisible(view.isHidden())
+        self._lower.setVisible(not (self.terminal.isHidden() and self.graph.isHidden()))
         self._apply_splits()
-        if view is self.terminal:
-            self._settings.setValue("window/terminal", not view.isHidden())
+        self._settings.setValue("window/terminal", not self.terminal.isHidden())
+        self._settings.setValue("window/graph", not self.graph.isHidden())
         self._update_views()
         QTimer.singleShot(0, self._place_floating)
 
@@ -253,6 +270,7 @@ class MainWindow(QWidget):
             for b, view, name in (
                 (self._docs_button, self.docs, "docs"),
                 (self._terminal_button, self.terminal, "terminal"),
+                (self._graph_button, self.graph, "graph"),
                 (self._camera_button, self.camera, "camera"),
             ):
                 shown = not view.isHidden()
@@ -274,6 +292,7 @@ class MainWindow(QWidget):
         self.repl_button.clicked.connect(self.session.start_repl)
         self._docs_button.clicked.connect(lambda: self._toggle_view(self.docs, self._outer))
         self._terminal_button.clicked.connect(lambda: self._toggle_view(self.terminal, self._middle))
+        self._graph_button.clicked.connect(lambda: self._toggle_view(self.graph, self._lower))
         self._camera_button.clicked.connect(lambda: self._toggle_view(self.camera, self._upper))
 
         for key, action in (
@@ -335,6 +354,9 @@ class MainWindow(QWidget):
         self.terminal.is_file = self._storage.exists
         self.terminal.line_wanted.connect(self.goto)
         self.session.output.connect(self.terminal.write)
+        self.session.output.connect(lambda text: self.telemetry.write(text, time.monotonic()))
+        self.session.changed.connect(self._clear_telemetry)
+        self.graph.save_wanted.connect(self.save_telemetry)
         self.session.repl_started.connect(self._focus_terminal)
         self.session.changed.connect(self._update)
         self.session.alert.connect(self.show_alert)
@@ -502,6 +524,31 @@ class MainWindow(QWidget):
     def _send_input(self, text: str) -> None:
         if not self.session.send_input(text):
             self.terminal.ring()
+
+    def _clear_telemetry(self) -> None:
+        """Starts over for each program, also if the button on the hub started it."""
+        runtime = self.session.runtime
+        if runtime == self._last_runtime:
+            return
+        self._last_runtime = runtime
+        if runtime == Runtime.LOADING:
+            self._is_new_run = True
+            self.telemetry.clear()
+        elif runtime == Runtime.RUNNING:
+            # output can be faster than the news that the program is running
+            if not self._is_new_run:
+                self.telemetry.clear()
+            self._is_new_run = False
+        elif runtime == Runtime.IDLE:
+            self._is_new_run = False
+
+    def save_telemetry(self) -> None:
+        name = f"{self._storage.folder.name}-{datetime.now():%Y-%m-%d_%H-%M-%S}.csv"
+        if path := self._ask_where_to_save(name, "CSV Files (*.csv)"):
+            try:
+                self.telemetry.save(path)
+            except OSError as e:
+                self.show_failure("graph.failedToSave", e)
 
     def _focus_terminal(self) -> None:
         if self.terminal.isHidden():

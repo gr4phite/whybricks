@@ -103,6 +103,10 @@ DARK = Colors(
     callout_text="#fbb360",
 )
 
+# Lines in graphs. Neighbors can be told apart with color blindness, so keep the order.
+GRAPH_LIGHT = ("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948")
+GRAPH_DARK = ("#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767")
+
 ORANGE = "#f98426"
 ORANGE_HOVER = "#ec7110"
 # white is hard to read on orange
@@ -125,6 +129,10 @@ class Theme(QObject):
     @property
     def colors(self) -> Colors:
         return DARK if self.dark else LIGHT
+
+    @property
+    def graph_colors(self) -> tuple[str, ...]:
+        return GRAPH_DARK if self.dark else GRAPH_LIGHT
 
     def load(self, settings: QSettings) -> None:
         self._settings = settings
@@ -248,6 +256,7 @@ def style_sheet(c: Colors) -> str:
     QToolTip {{ background: #404854; color: #f6f7f9; border: none; padding: 6px 8px; }}
     #window, #statusFill {{ background: {c.main}; }}
     #sidebar, #docs {{ background: {c.background}; }}
+    #graph {{ background: {c.terminal}; }}
     #tabbar {{ background: {c.tabs}; }}
     #statusbar {{ background: {ORANGE}; }}
     #statusbar * {{ color: {ON_ORANGE}; }}
