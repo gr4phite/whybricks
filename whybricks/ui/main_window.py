@@ -328,6 +328,8 @@ class MainWindow(QWidget):
         self.editor_panel.editor.check_wanted.connect(self.check_syntax)
 
         self.terminal.typed.connect(self._send_input)
+        self.terminal.is_file = self._storage.exists
+        self.terminal.line_wanted.connect(self.goto)
         self.session.output.connect(self.terminal.write)
         self.session.repl_started.connect(self._focus_terminal)
         self.session.changed.connect(self._update)

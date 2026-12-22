@@ -3,7 +3,7 @@
 import zipfile
 
 import pytest
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -357,3 +357,46 @@ def test_deleted_files_are_closed(window):
     window.editor_panel.open("main.py")
     window._storage.path("main.py").unlink()
     wait_until(lambda: window.editor_panel.active is None)
+
+
+def test_main_program(bluez, window):
+    hub = bluez.add_hub()
+    window._storage.write("main.py", "import helper\n")
+    window._storage.write("helper.py", "x = 1\n")
+    window.editor_panel.open("helper.py")
+    connect(window)
+    window.explorer.main_wanted.emit("main.py")
+    assert "main.py" in window.run_button.toolTip()
+    QTest.keyClick(window, Qt.Key.Key_F5)
+    wait_until(lambda: "hello" in window.terminal.text)
+    assert list(hub.modules()) == ["main", "helper"]
+
+    # another file, just this once
+    wait_until(window.run_button.isEnabled)
+    window.explorer.run_wanted.emit("helper.py")
+    wait_until(lambda: list(hub.modules()) == ["helper"])
+
+    window._storage.rename("main.py", "start.py")
+    assert window.main_program == "start.py"
+    window._storage.delete("start.py")
+    assert window.main_program is None and "helper.py" in window.run_button.toolTip()
+
+
+def test_click_error_of_program(window):
+    window._storage.write("main.py", "import lib.arm\n")
+    (window._storage.folder / "lib").mkdir()
+    window._storage.write("lib/arm.py", "a = 1\n\nb = 1 / 0\n")
+    terminal = window.terminal
+    terminal.write('Traceback (most recent call last):\r\n  File "lib/arm.py", line 3, in <module>\r\n')
+    terminal.write('  File "pybricks/tools.py", line 9, in wait\r\n')
+    terminal.flush()
+    assert [bool(terminal._links(row)) for row in range(3)] == [False, True, False]
+    x = 8 + terminal._cell_width * 10
+    point = QPoint(int(x), int(8 + terminal._cell_height * 1.5))
+    QTest.mouseClick(terminal.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    assert window.editor_panel.active == "lib/arm.py"
+    assert window.editor_panel.editor.textCursor().selectedText() == "b = 1 / 0"
+
+    # a location that does not fit in one row
+    terminal.screen_buffer.resize(20, 10)
+    assert sum(bool(terminal._links(row)) for row in range(len(terminal.screen_buffer.lines))) == 2

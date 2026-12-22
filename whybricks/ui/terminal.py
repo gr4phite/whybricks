@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from collections.abc import Callable
 
 from PySide6.QtCore import QEvent, QPoint, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QKeyEvent, QPainter
@@ -37,6 +38,8 @@ BLANK = (" ", PLAIN)
 SEQUENCE = re.compile(
     r"\x1b(?:\[([?>=]?)([\d;]*)[ -/]*([@-~])|\]([^\x07\x1b]*)(?:\x07|\x1b\\)|[()][\w]|([^\[\]()]))"
 )
+# where an error happened, in the output of MicroPython
+LOCATION = re.compile(r'File "([^"]+)", line (\d+)')
 INCOMPLETE = re.compile(r"\x1b(?:\[[?>=]?[\d;]*[ -/]*|\][^\x07\x1b]*\x1b?|[()])?$")
 
 
@@ -301,6 +304,8 @@ KEYS = {
 
 class Terminal(QAbstractScrollArea):
     typed = Signal(str)
+    # file name and line of an error that was clicked
+    line_wanted = Signal(str, int)
 
     def __init__(self) -> None:
         super().__init__()
@@ -311,6 +316,7 @@ class Terminal(QAbstractScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setViewportMargins(0, 0, 0, 0)
         self.viewport().setCursor(Qt.CursorShape.IBeamCursor)
+        self.viewport().setMouseTracking(True)
         self.setAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled)
         self.screen_buffer = Screen()
         # start and end as (row, column)
@@ -318,6 +324,7 @@ class Terminal(QAbstractScrollArea):
         self._selecting = False
         self._cursor_on = True
         self._bell = False
+        self.is_file: Callable[[str], bool] = lambda name: False
 
         # output can come in faster than it is useful to paint it
         self._output: list[str] = []
@@ -430,6 +437,12 @@ class Terminal(QAbstractScrollArea):
             if row >= len(buffer.lines):
                 break
             cells = buffer.lines[row].cells
+            if links := self._links(row):
+                cells = list(cells)
+                for start, end, _ in links:
+                    for column in range(start, end):
+                        char, (_, bg, bold, _, inverse) = cells[column]
+                        cells[column] = (char, (c.accent, bg, bold, True, inverse))
             top = y * height
             if selection and selection[0][0] <= row <= selection[1][0]:
                 start = selection[0][1] if row == selection[0][0] else 0
@@ -546,6 +559,37 @@ class Terminal(QAbstractScrollArea):
         row = max(0, min(row, len(self.screen_buffer.lines) - 1))
         return row, max(0, min(column, self.screen_buffer.columns))
 
+    def _links(self, row: int) -> list[tuple[int, int, tuple[str, int]]]:
+        """Places in the code that are mentioned in a row: first and last column, file and line."""
+        lines = self.screen_buffer.lines
+        first = last = row
+        # long lines are spread over several rows
+        while first and lines[first - 1].wrapped:
+            first -= 1
+        while last < len(lines) - 1 and lines[last].wrapped:
+            last += 1
+        text, offset = "", 0
+        for i in range(first, last + 1):
+            if i == row:
+                offset = len(text)
+            text += "".join(c or " " for c, _ in lines[i].cells)
+        width = len(lines[row].cells)
+        result = []
+        for match in LOCATION.finditer(text):
+            start, end = max(0, match.start() - offset), min(width, match.end() - offset)
+            if start < end and self.is_file(match[1]):
+                result.append((start, end, (match[1], int(match[2]))))
+        return result
+
+    def _link_at(self, point) -> tuple[str, int] | None:
+        row = self.verticalScrollBar().value() + int((point.y() - 8) // self._cell_height)
+        column = int((point.x() - 8) // self._cell_width)
+        if 0 <= row < len(self.screen_buffer.lines):
+            for start, end, location in self._links(row):
+                if start <= column < end:
+                    return location
+        return None
+
     def _ordered_selection(self):
         if not self._selection or self._selection[0] == self._selection[1]:
             return None
@@ -584,9 +628,16 @@ class Terminal(QAbstractScrollArea):
                 bar.setValue(bar.value() + 1)
             self._selection = (self._selection[0], self._cell_at(event.position()))
             self.viewport().update()
+        else:
+            shape = Qt.CursorShape
+            link = self._link_at(event.position())
+            self.viewport().setCursor(shape.PointingHandCursor if link else shape.IBeamCursor)
 
     def mouseReleaseEvent(self, event) -> None:
-        self._selecting = False
+        was_selecting, self._selecting = self._selecting, False
+        if was_selecting and not self._ordered_selection():
+            if location := self._link_at(event.position()):
+                self.line_wanted.emit(*location)
 
     def mouseDoubleClickEvent(self, event) -> None:
         row, column = self._cell_at(event.position())
