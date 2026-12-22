@@ -5,6 +5,7 @@ line. Usage: completion_worker.py <folder with pybricks_jedi>
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -16,6 +17,29 @@ def find_modules(folders: list[str]) -> set[str]:
         for p in folder.glob("[!.]*/*.py"):
             modules |= {p.parent.name, f"{p.parent.name}.{p.stem}"}
     return modules
+
+
+def find_definition(code: str, line: int, column: int) -> str:
+    """Finds the file that something comes from, and the names it could have in the documentation."""
+    import jedi
+
+    script = jedi.Script(code)
+    result = None
+    for name in script.goto(line, column - 1, follow_imports=True):
+        path = str(name.module_path) if name.module_path else None
+        result = {"path": path, "line": name.line, "column": name.column, "names": [name.full_name]}
+        break
+    if result and result["path"]:
+        # hub.imu.heading is documented as PrimeHub.imu.heading, but it is defined in another class
+        text = code.splitlines()[line - 1]
+        end = column - 1 + len(re.match(r"\w*", text[column - 1 :])[0])
+        parts = list(re.finditer(r"\w+", re.search(r"[\w.]*$", text[:end])[0]))
+        start = end - len(re.search(r"[\w.]*$", text[:end])[0])
+        for i, part in enumerate(parts[:-1]):
+            for owner in script.infer(line, start + part.start()):
+                rest = [p[0] for p in parts[i + 1 :]]
+                result["names"].append(".".join([owner.full_name or "", *rest]))
+    return json.dumps(result)
 
 
 def main() -> None:
@@ -42,7 +66,11 @@ def main() -> None:
     pybricks_jedi.complete("from ", 1, 6)
     send({"ready": True})
 
-    functions = {"complete": pybricks_jedi.complete, "signature": pybricks_jedi.get_signatures}
+    functions = {
+        "complete": pybricks_jedi.complete,
+        "signature": pybricks_jedi.get_signatures,
+        "definition": find_definition,
+    }
     for line in sys.stdin:
         request = json.loads(line)
         try:

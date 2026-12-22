@@ -400,3 +400,50 @@ def test_click_error_of_program(window):
     # a location that does not fit in one row
     terminal.screen_buffer.resize(20, 10)
     assert sum(bool(terminal._links(row)) for row in range(len(terminal.screen_buffer.lines))) == 2
+
+
+@pytest.mark.parametrize(
+    "word, expected",
+    [
+        ("go(", ("helper.py", 3, 4)),
+        ("spin(1", ("main.py", 6, 4)),
+        ("PrimeHub()", "hubs/primehub.html#pybricks.hubs.PrimeHub"),
+        ("heading", "hubs/primehub.html#pybricks.hubs.PrimeHub.imu.heading"),
+        ("run", "pupdevices/motor.html#pybricks.pupdevices.Motor.run"),
+        ("print", "micropython/builtins.html#ubuiltins.print"),
+        ("nothing", None),
+    ],
+)
+def test_go_to_definition(window, word, expected):
+    window._storage.write("helper.py", "import x\n\ndef go(): pass\n")
+    window._storage.write(
+        "main.py",
+        "from pybricks.hubs import PrimeHub\nfrom pybricks.pupdevices import Motor\n"
+        "from helper import go\nhub = PrimeHub()\nleft = Motor(1)\ndef spin(x):\n    left.run(x)\n"
+        "go(); spin(1); print(hub.imu.heading()); nothing\n",
+    )
+    pages = []
+    window.editor_panel.docs_wanted.disconnect()
+    window.editor_panel.docs_wanted.connect(pages.append)
+    window.editor_panel.open("main.py")
+    wait_until(lambda: window.engine.status == CompletionStatus.READY, 30)
+    editor = window.editor_panel.editor
+    cursor = editor.textCursor()
+    cursor.setPosition(window.editor_panel.text.rindex(word))
+    editor.setTextCursor(cursor)
+    editor.ensureCursorVisible()
+    point = editor.cursorRect().center() + QPoint(4, 0)
+    QTest.mouseClick(editor.viewport(), Qt.MouseButton.LeftButton, CTRL, point)
+    if isinstance(expected, tuple):
+
+        def arrived():
+            cursor = editor.textCursor()
+            place = (window.editor_panel.active, cursor.blockNumber() + 1, cursor.positionInBlock())
+            return place == expected
+
+        wait_until(arrived)
+    elif expected:
+        wait_until(lambda: pages)
+        assert pages == [expected]
+    else:
+        wait_until(lambda: window.toaster.get("definition"))

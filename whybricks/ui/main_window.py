@@ -325,6 +325,10 @@ class MainWindow(QWidget):
             )
         )
         self.editor_panel.changed_externally.connect(self._show_external_change)
+        self.editor_panel.docs_wanted.connect(self._show_docs)
+        self.editor_panel.no_definition.connect(
+            lambda name: self.show_text(tr("editor.noDefinition", name=name), key="definition")
+        )
         self.editor_panel.editor.check_wanted.connect(self.check_syntax)
 
         self.terminal.typed.connect(self._send_input)
@@ -503,6 +507,11 @@ class MainWindow(QWidget):
         if self.terminal.isHidden():
             self._toggle_view(self.terminal, self._middle)
         self.terminal.setFocus()
+
+    def _show_docs(self, page: str) -> None:
+        self.docs.open(page)
+        if self.docs.isHidden():
+            self._toggle_view(self.docs, self._outer)
 
     def goto(self, name: str, line: int) -> None:
         if self.editor_panel.open(name):

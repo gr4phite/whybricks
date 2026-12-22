@@ -5,6 +5,7 @@ Keyboard shortcuts are the same as in the web app, which uses Monaco.
 
 import re
 from collections.abc import Callable
+from keyword import iskeyword
 
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
@@ -101,6 +102,7 @@ class CodeEditor(QPlainTextEdit):
     check_wanted = Signal()
     find_wanted = Signal(bool)
     goto_wanted = Signal()
+    definition_wanted = Signal()
     escape_pressed = Signal()
 
     def __init__(self, parent: QWidget | None = None):
@@ -119,6 +121,8 @@ class CodeEditor(QPlainTextEdit):
         self._cursors: list[QTextCursor] = []
         self._find_matches: list[QTextCursor] = []
         self._folded_text: dict[int, str] = {}
+        # what would open with a click, while Ctrl is down
+        self._link: QTextCursor | None = None
         # handles keys before the editor, for example the completion list
         self.key_filter: Callable[[QKeyEvent], bool] = lambda event: False
 
@@ -134,6 +138,7 @@ class CodeEditor(QPlainTextEdit):
     def open_document(self, document: QTextDocument | None) -> None:
         self._cursors.clear()
         self._find_matches.clear()
+        self._link = None
         self.setDocument(document or self._empty_document)
         self._apply_font()
         self._update_margins()
@@ -301,6 +306,7 @@ class CodeEditor(QPlainTextEdit):
             (Key.Key_G, Ctrl): self.goto_wanted.emit,
             (Key.Key_F1, NoMod): self.palette_wanted.emit,
             (Key.Key_F2, NoMod): self.check_wanted.emit,
+            (Key.Key_F12, NoMod): self.definition_wanted.emit,
             (Key.Key_Space, Ctrl): lambda: self.completion_wanted.emit(True),
             (Key.Key_Space, Ctrl | Shift): self.signature_wanted.emit,
             (Key.Key_Escape, NoMod): self._escape,
@@ -626,12 +632,13 @@ class CodeEditor(QPlainTextEdit):
         cursor.insertText(text)
         cursor.endEditBlock()
 
-    def goto_line(self, line: int, select: bool = True) -> None:
+    def goto_line(self, line: int, select: bool = True, column: int = 0) -> None:
         block = self.document().findBlockByNumber(max(0, line - 1))
         if not block.isValid():
             block = self.document().lastBlock()
         self._unfold_to(block)
         cursor = QTextCursor(block)
+        cursor.setPosition(block.position() + min(column, block.length() - 1))
         if select:
             cursor.movePosition(Move.EndOfBlock, Keep)
         self.setTextCursor(cursor)
@@ -654,7 +661,48 @@ class CodeEditor(QPlainTextEdit):
             if block := self._folded_marker_at(event.position().toPoint()):
                 self.toggle_fold(block)
                 return
+            if event.modifiers() == Ctrl and (link := self._word_at(event.position().toPoint())):
+                self._set_link(None)
+                cursor = self.textCursor()
+                cursor.setPosition(link.selectionStart())
+                self.setTextCursor(cursor)
+                self.definition_wanted.emit()
+                return
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        super().mouseMoveEvent(event)
+        wanted = event.modifiers() == Ctrl and not event.buttons()
+        self._set_link(self._word_at(event.position().toPoint()) if wanted else None)
+
+    def keyReleaseEvent(self, event: QKeyEvent) -> None:
+        super().keyReleaseEvent(event)
+        if event.key() == Qt.Key.Key_Control:
+            self._set_link(None)
+
+    def _word_at(self, point: QPoint) -> QTextCursor | None:
+        """The name under the mouse, if there is one."""
+        cursor = self.cursorForPosition(point)
+        cursor.select(QTextCursor.SelectionType.WordUnderCursor)
+        name = cursor.selectedText()
+        if (
+            not name.isidentifier()
+            or iskeyword(name)
+            or not is_code(self.document(), cursor.selectionStart())
+        ):
+            return None
+        # it also finds the last word when the mouse is behind it
+        end = QTextCursor(cursor)
+        end.setPosition(cursor.selectionEnd())
+        return cursor if point.x() <= self.cursorRect(end).right() else None
+
+    def _set_link(self, link: QTextCursor | None) -> None:
+        if link == self._link:
+            return
+        self._link = link
+        shape = Qt.CursorShape
+        self.viewport().setCursor(shape.PointingHandCursor if link else shape.IBeamCursor)
+        self._highlight()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.MouseButton.MiddleButton:
@@ -681,6 +729,8 @@ class CodeEditor(QPlainTextEdit):
         add(tr("editor.copy"), "duplicate", "Ctrl-C", self.textCursor().hasSelection(), self.copy)
         add(tr("editor.paste"), "clipboard", "Ctrl-V", True, self.paste)
         add(tr("editor.selectAll"), "blank", "Ctrl-A", True, self.selectAll)
+        menu.addSeparator()
+        add(tr("editor.definition"), "code", "F12", True, self.definition_wanted.emit)
         menu.addSeparator()
         add(tr("editor.undo"), "undo", "Ctrl-Z", document.isUndoAvailable(), self.undo)
         add(tr("editor.redo"), "redo", "Ctrl-Shift-Z", document.isRedoAvailable(), self.redo)
@@ -919,6 +969,12 @@ class CodeEditor(QPlainTextEdit):
             cursor.setPosition(position)
             cursor.movePosition(Move.NextCharacter, Keep)
             add(cursor, colors["match"])
+        if self._link:
+            selection = QTextEdit.ExtraSelection()
+            selection.cursor = QTextCursor(self._link)
+            selection.format.setFontUnderline(True)
+            selection.format.setForeground(QColor(theme.colors.accent))
+            selections.append(selection)
         self.setExtraSelections(selections)
 
     def _word_occurrences(self) -> list[QTextCursor]:
@@ -983,6 +1039,7 @@ def commands(editor: CodeEditor) -> list[tuple[str, str, Callable[[], None]]]:
         ("Expand line selection", "Ctrl+L", editor._select_line),
         ("Find", "Ctrl+F", lambda: editor.find_wanted.emit(False)),
         ("Fold", "Ctrl+Shift+[", lambda: editor._fold_here(True)),
+        (tr("editor.definition"), "F12", editor.definition_wanted.emit),
         ("Go to line", "Ctrl+G", editor.goto_wanted.emit),
         ("Indent line", "Ctrl+]", lambda: editor._indent_lines(1)),
         ("Move line down", "Alt+Down", lambda: editor._move_lines(1)),

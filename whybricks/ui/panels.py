@@ -511,6 +511,7 @@ class Docs(QFrame):
         super().__init__()
         self.setObjectName("docs")
         self._view = None
+        self._page_wanted = "index.html"
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
 
@@ -543,7 +544,16 @@ class Docs(QFrame):
         self._view.loadFinished.connect(self._apply_theme)
         theme.changed.connect(self._apply_theme)
         self._layout.addWidget(self._view)
-        self._view.load(QUrl.fromLocalFile(str(VENDOR / "docs" / "index.html")))
+        self.open(self._page_wanted)
+
+    def open(self, page: str) -> None:
+        """Shows a page, which can be something like tools/index.html#name."""
+        self._page_wanted = page
+        if self._view:
+            path, _, anchor = page.partition("#")
+            url = QUrl.fromLocalFile(str(VENDOR / "docs" / path))
+            url.setFragment(anchor)
+            self._view.load(url)
 
     def _apply_theme(self) -> None:
         dark = "true" if theme.dark else "false"

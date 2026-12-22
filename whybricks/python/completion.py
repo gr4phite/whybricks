@@ -59,7 +59,7 @@ class CompletionEngine(QObject):
     def request(
         self, kind: str, code: str, line: int, column: int, callback: Callable[[object], None]
     ) -> None:
-        """Asks for "complete" or "signature". Line and column start at 1.
+        """Asks for "complete", "signature" or "definition". Line and column start at 1.
 
         The callback is not called if another request replaces this one.
         """

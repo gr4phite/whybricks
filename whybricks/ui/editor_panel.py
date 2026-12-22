@@ -2,6 +2,7 @@
 
 import json
 import logging
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, QRectF, QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QTextCursor
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
 from whybricks.files import FileStorage
 from whybricks.i18n import tr
 from whybricks.python.completion import CompletionEngine
+from whybricks.python.docs import find_docs
 from whybricks.ui.editor import CodeEditor, commands, make_document
 from whybricks.ui.editor_tools import CompletionPopup, FindBar, QuickInput, SignaturePopup
 from whybricks.ui.panels import Welcome
@@ -151,11 +153,16 @@ class EditorPanel(QWidget):
     failed = Signal(str, object)
     file_in_use = Signal(str)
     changed_externally = Signal(str)
+    # a page of the documentation
+    docs_wanted = Signal(str)
+    # there is nowhere to go for this name
+    no_definition = Signal(str)
 
     def __init__(self, storage: FileStorage, engine: CompletionEngine, settings: QSettings, window: QWidget):
         super().__init__()
         self._storage = storage
         self._settings = settings
+        self._engine = engine
         self._files: dict[str, OpenFile] = {}
         # in the order that they were used last
         self._history: list[str] = []
@@ -181,6 +188,7 @@ class EditorPanel(QWidget):
         self.find_bar = FindBar(self.editor, self._stack)
         self.quick_input = QuickInput(self.editor, self._stack)
         self.editor.find_wanted.connect(self.find_bar.open_bar)
+        self.editor.definition_wanted.connect(self.find_definition)
         self.editor.goto_wanted.connect(self.quick_input.open_goto)
         self.editor.palette_wanted.connect(lambda: self.quick_input.open_palette(commands(self.editor)))
         self.editor.installEventFilter(self)
@@ -330,6 +338,42 @@ class EditorPanel(QWidget):
         self._activate(None)
         self._settings.setValue(self._open_files_key, history)
         return True
+
+    def find_definition(self) -> None:
+        """Opens the place where the thing at the cursor is defined, or its documentation."""
+        # other files are read from disk
+        self.save()
+        cursor = self.editor.textCursor()
+        document = cursor.document()
+        cursor.select(QTextCursor.SelectionType.WordUnderCursor)
+        line, column = cursor.blockNumber() + 1, cursor.selectionStart() - cursor.block().position() + 1
+        name = cursor.selectedText()
+        if not name:
+            return
+
+        def done(result: object) -> None:
+            if self.editor.document() is not document:
+                return
+            if not result or not self._open_definition(result):
+                self.no_definition.emit(name)
+
+        self._engine.request("definition", document.toPlainText(), line, column, done)
+
+    def _open_definition(self, result: dict) -> bool:
+        path, name = result["path"], self.active
+        if path:
+            try:
+                name = Path(path).resolve().relative_to(self._storage.folder).as_posix()
+            except ValueError:
+                name = ""
+        if self._storage.exists(name):
+            if self.open(name):
+                self.editor.goto_line(result["line"] or 1, select=False, column=result["column"] or 0)
+            return True
+        if page := find_docs([n for n in result["names"] if n]):
+            self.docs_wanted.emit(page)
+            return True
+        return False
 
     # contents
 
