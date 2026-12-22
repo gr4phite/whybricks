@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "whybricks"
+version = "0.1.0"
+description = "Native Python editor for Pybricks hubs."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "bleak>=3.0",
+    "docstring-parser>=0.18",
+    "hidapi>=0.14",
+    "jedi>=0.20",
+    "mpy-cross-v5>=1.1.2",
+    "mpy-cross-v6>=1.1.2",
+    "pyside6>=6.8",
+    "pyserial>=3.5",
+    "pyusb>=1.2.1",
+    "typing-extensions>=4.7",
+]
+
+[project.scripts]
+whybricks = "whybricks.app:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["whybricks"]
+artifacts = ["whybricks/resources/vendor/**"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501", "B008", "B905"]
