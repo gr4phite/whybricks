@@ -529,7 +529,7 @@ class Dialog(QWidget):
                 row.addWidget(picture)
                 row.addSpacing(4)
             row.addWidget(label(title, wrap=False), 1)
-            row.addWidget(IconButton("cross", tr("tour.close"), self.reject))
+            row.addWidget(IconButton("cross", tr("close"), self.reject))
             layout.addWidget(header)
 
         self.body = QVBoxLayout()
@@ -722,7 +722,7 @@ class Toast(QFrame):
         self.content = QVBoxLayout()
         self.content.setSpacing(8)
         row.addLayout(self.content, 1)
-        close = IconButton("cross", tr("tour.close"), self.dismiss, self.text_color)
+        close = IconButton("cross", tr("close"), self.dismiss, self.text_color)
         row.addWidget(close, 0, Qt.AlignmentFlag.AlignTop)
 
         self._timer = QTimer(self, singleShot=True)

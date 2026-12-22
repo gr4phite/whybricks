@@ -269,7 +269,6 @@ class Explorer(QWidget):
 class Settings(QWidget):
     install_wanted = Signal()
     restore_wanted = Signal()
-    tour_wanted = Signal()
     about_wanted = Signal()
     desktop_wanted = Signal()
 
@@ -306,8 +305,6 @@ class Settings(QWidget):
         layout.addWidget(label(help_text, "help"))
 
         group(tr("settings.help.title"))
-        self.tour_button = MenuButton("info-sign", tr("settings.app.tour.label"), self.tour_wanted.emit)
-        layout.addWidget(self.tour_button)
         for icon_name, key, url in (
             ("lightbulb", "learn", URL_LEARN),
             ("chat", "discuss", URL_COMMUNITY),

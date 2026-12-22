@@ -406,7 +406,7 @@ class FindBar(QFrame):
         row.addWidget(self._count)
         row.addWidget(IconButton("arrow-up", "Previous match (Shift+F3)", lambda: self.step(-1)))
         row.addWidget(IconButton("arrow-down", "Next match (F3)", lambda: self.step(1)))
-        row.addWidget(IconButton("cross", tr("tour.close"), self.close_bar))
+        row.addWidget(IconButton("cross", tr("close"), self.close_bar))
         layout.addLayout(row)
 
         self._replace_row = QWidget()

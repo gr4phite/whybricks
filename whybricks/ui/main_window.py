@@ -49,7 +49,6 @@ from whybricks.ui.panels import CameraView, Docs, Explorer, Settings, StatusBar
 from whybricks.ui.projects import ProjectMenu, remember_project
 from whybricks.ui.terminal import Terminal
 from whybricks.ui.theme import app_pixmap, theme
-from whybricks.ui.tour import Tour, make_steps
 from whybricks.ui.widgets import (
     Dialog,
     FloatingButton,
@@ -74,7 +73,6 @@ class MainWindow(QWidget):
         self._runner = runner
         self.session = HubSession(runner, self)
         self.engine = CompletionEngine(self)
-        self._tour: Tour | None = None
         self._known_usb: set[usb.UsbHub] | None = None
         self.projects = ProjectMenu(self, settings)
 
@@ -312,7 +310,6 @@ class MainWindow(QWidget):
 
         self.settings_panel.install_wanted.connect(self.install_firmware)
         self.settings_panel.restore_wanted.connect(self.restore_firmware)
-        self.settings_panel.tour_wanted.connect(self.start_tour)
         self.settings_panel.about_wanted.connect(lambda: AboutDialog(self).popup())
         self.settings_panel.desktop_wanted.connect(self._install_desktop)
 
@@ -344,12 +341,6 @@ class MainWindow(QWidget):
         self.engine.start()
         self._did_open_project()
         self._usb_timer.start()
-        if self._settings.value("tour/showOnStartup", True, bool):
-            self._settings.setValue("tour/showOnStartup", False)
-            QTimer.singleShot(300, self.start_tour)
-
-    def start_tour(self) -> None:
-        self._tour = Tour(self, make_steps(self))
 
     def _repaint(self) -> None:
         for widget in self.findChildren(QWidget):
