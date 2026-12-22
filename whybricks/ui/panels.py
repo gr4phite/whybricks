@@ -98,9 +98,14 @@ class FileItem(QWidget):
         color = c.active if active else c.icon
         paint_icon(painter, "document", QRectF(5, 7, 16, 16), color)
         painter.setPen(QColor(c.active if active else c.text))
-        width = self.width() - 29 - (120 if self._buttons[0].isVisible() else 0)
+        has_buttons = self._buttons[0].isVisible()
+        change = "" if has_buttons else self._explorer.changes.get(self.name, "")
+        width = self.width() - 29 - (120 if has_buttons else 22 if change else 0)
         text = self.fontMetrics().elidedText(self.name, Qt.TextElideMode.ElideMiddle, width - 4)
         painter.drawText(QRectF(29, 0, width, 30), Qt.AlignmentFlag.AlignVCenter, text)
+        if change:
+            painter.setPen(QColor(c.accent))
+            painter.drawText(QRectF(self.width() - 22, 0, 16, 30), Qt.AlignmentFlag.AlignCenter, change)
         if self.hasFocus():
             painter.setPen(QColor(c.active))
             painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
@@ -160,6 +165,7 @@ class Explorer(QWidget):
         super().__init__()
         self.storage = storage
         self.active: str | None = None
+        self.changes: dict[str, str] = {}
         self._items: list[FileItem] = []
         self._typed = ""
         self._typing = QTimer(self, singleShot=True, interval=700)
@@ -208,6 +214,14 @@ class Explorer(QWidget):
             if item.name == focused:
                 item.setFocus()
         self._list.addStretch()
+
+    def add_footer(self, widget: QWidget) -> None:
+        self.layout().addWidget(widget)
+
+    def set_changes(self, changes: dict[str, str]) -> None:
+        self.changes = changes
+        for item in self._items:
+            item.update()
 
     def set_active(self, name: str | None) -> None:
         self.active = name

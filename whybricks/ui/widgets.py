@@ -240,6 +240,7 @@ class IconButton(QAbstractButton):
         super().__init__()
         self.icon_name = icon_name
         self.color = color
+        self.count = 0
         self.setToolTip(tooltip)
         self.setAccessibleName(tooltip)
         self.setFixedSize(30, 30)
@@ -264,7 +265,26 @@ class IconButton(QAbstractButton):
             painter.setPen(QPen(QColor(theme.colors.active), 1.5))
             painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 2, 2)
         area = QRectF((self.width() - 16) / 2, (self.height() - 16) / 2, 16, 16)
+        if not self.isEnabled():
+            painter.setOpacity(0.4)
         paint_icon(painter, self.icon_name, area, self.color or theme.colors.icon)
+        if self.count:
+            text = str(self.count) if self.count < 100 else "99+"
+            font = self.font()
+            font.setPixelSize(10)
+            painter.setFont(font)
+            width = max(14, painter.fontMetrics().horizontalAdvance(text) + 6)
+            badge = QRectF(self.width() - width, 0, width, 14)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(ORANGE))
+            painter.drawRoundedRect(badge, 7, 7)
+            painter.setPen(QColor(ON_ORANGE))
+            painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, text)
+
+    def set_state(self, enabled: bool, count: int = 0) -> None:
+        self.setEnabled(enabled)
+        self.count = count
+        self.update()
 
 
 class MenuButton(QAbstractButton):

@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSettings, Signal
 from PySide6.QtWidgets import QFileDialog, QMenu, QWidget
 
+from whybricks import git
 from whybricks.files import default_project, projects_folder
 from whybricks.i18n import tr
 from whybricks.ui.dialogs import TextDialog
@@ -44,6 +45,7 @@ def check_project_name(name: str) -> str:
 
 class ProjectMenu(QObject):
     chosen = Signal(Path)
+    clone_wanted = Signal()
 
     def __init__(self, window: QWidget, settings: QSettings):
         super().__init__(window)
@@ -61,6 +63,9 @@ class ProjectMenu(QObject):
         menu.addSeparator()
         menu.addAction(icon("folder-new"), tr("projects.new")).triggered.connect(lambda: self.create())
         menu.addAction(icon("folder-open"), tr("projects.open")).triggered.connect(lambda: self.open())
+        if git.is_installed():
+            clone = menu.addAction(icon("cloud-download"), tr("projects.clone"))
+            clone.triggered.connect(lambda: self.clone_wanted.emit())
         return menu
 
     def create(self) -> None:

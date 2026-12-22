@@ -44,6 +44,7 @@ from whybricks.ui.dialogs import (
 from whybricks.ui.editor_panel import EditorPanel
 from whybricks.ui.editor_tools import make_template
 from whybricks.ui.firmware_dialog import FirmwareDialog, InstallJob, RestoreJob
+from whybricks.ui.git_panel import GitPanel
 from whybricks.ui.installer import Installer
 from whybricks.ui.panels import CameraView, Docs, Explorer, Settings, StatusBar
 from whybricks.ui.projects import ProjectMenu, remember_project
@@ -86,6 +87,8 @@ class MainWindow(QWidget):
         self._build()
         self.toaster = Toaster(self)
         self.installer = Installer(self.session, self.toaster, self)
+        self.git = GitPanel(self, self._storage, self._runner, self.toaster)
+        self.explorer.add_footer(self.git)
         self._connect()
         self._update()
 
@@ -307,6 +310,10 @@ class MainWindow(QWidget):
         self.explorer.import_wanted.connect(self.import_files)
         self.explorer.projects_wanted.connect(self._show_projects)
         self.projects.chosen.connect(self.open_project)
+        self.projects.clone_wanted.connect(self.git.clone)
+        self.git.cloned.connect(self.open_project)
+        self.git.save_wanted.connect(self.editor_panel.save)
+        self.git.changes_updated.connect(self.explorer.set_changes)
 
         self.settings_panel.install_wanted.connect(self.install_firmware)
         self.settings_panel.restore_wanted.connect(self.restore_firmware)
@@ -534,6 +541,7 @@ class MainWindow(QWidget):
         remember_project(self._settings, self._storage.folder)
         self.setWindowTitle(f"{self._storage.folder.name} – {APP_NAME}")
         self.editor_panel.restore()
+        self.git.refresh()
 
     # files
 
@@ -847,6 +855,12 @@ class MainWindow(QWidget):
 
             toast.add_buttons(("code", tr("mpy/alerts.compilerError.gotoErrorButton"), goto, True))
         self.toaster.show_toast(toast, "mpy.error", 0)
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        # something may have happened in a terminal
+        if event.type() == event.Type.ActivationChange and self.isActiveWindow() and hasattr(self, "git"):
+            self.git.refresh()
 
     def closeEvent(self, event) -> None:
         self._settings.setValue("window/geometry", self.saveGeometry())
