@@ -27,7 +27,7 @@ Comment=Program LEGO hubs with Pybricks
 Exec="{sys.executable}" -m {APP_ID}
 Path={Path(__file__).resolve().parent.parent}
 Icon={APP_ID}
-Categories=Development;Education;IDE;
+Categories=Development;IDE;
 StartupWMClass={APP_ID}
 """
     )
