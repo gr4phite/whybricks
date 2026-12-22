@@ -181,10 +181,6 @@ class ToolbarButton(QAbstractButton):
         if self.busy:
             inner = area.adjusted(4, 4, -4, -4)
             paint_spinner(painter, inner, ON_ORANGE, alpha(ON_ORANGE, 0.3), self._angle, self.progress)
-        elif self.icon_name in ("document", "cog"):
-            size = 40
-            offset = (50 - size) / 2
-            paint_icon(painter, self.icon_name, area.adjusted(offset, offset, -offset, -offset), ON_ORANGE)
         else:
             paint_icon(painter, self.icon_name, area, ON_ORANGE)
 

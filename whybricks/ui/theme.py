@@ -1,16 +1,15 @@
 """Colors, icons and styles of the app."""
 
-import json
 import re
 from dataclasses import dataclass
 from functools import cache
 
-from PySide6.QtCore import QByteArray, QObject, QRectF, QSettings, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QObject, QRectF, QSettings, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPainterPath, QPixmap, QTransform
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
 
-from whybricks.constants import RESOURCES, VENDOR
+from whybricks.constants import RESOURCES
 
 
 @dataclass(frozen=True)
@@ -160,39 +159,77 @@ class Theme(QObject):
 theme = Theme()
 
 
-@cache
-def _icon_paths() -> dict[str, list[str]]:
-    return json.loads((VENDOR / "icons.json").read_text())
+ICON_SIZE = 16
 
 
 @cache
-def _renderer(name: str, color: str) -> QSvgRenderer:
-    file = RESOURCES / "icons" / f"{name}.svg"
-    if file.exists():
-        svg = re.sub(r'"#fff(fff)?"', f'"{color}"', file.read_text())
-    else:
-        paths = "".join(f'<path d="{d}" fill-rule="evenodd"/>' for d in _icon_paths()[name])
-        svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="{color}">{paths}</svg>'
-    return QSvgRenderer(QByteArray(svg.encode()))
+def _icons() -> dict[str, QPainterPath]:
+    """Reads the pixels of all icons. Each path is 16 by 16 units."""
+    result = {}
+    text = "\n".join(line for line in (RESOURCES / "icons.txt").read_text().splitlines() if line[:2] != "# ")
+    for block in text.strip().split("\n\n"):
+        name, *rows = block.splitlines()
+        left, top = (ICON_SIZE - len(rows[0])) // 2, (ICON_SIZE - len(rows)) // 2
+        path = QPainterPath()
+        path.setFillRule(Qt.FillRule.WindingFill)
+        for y, row in enumerate(rows):
+            for run in re.finditer("#+", row):
+                path.addRect(left + run.start(), top + y, len(run[0]), 1)
+        result[name] = path.simplified()
+    return result
 
 
 def paint_icon(painter: QPainter, name: str, rect: QRectF, color: str) -> None:
-    _renderer(name, color).render(painter, rect)
+    """Paints an icon as large as fits well, with every pixel on the grid of the screen."""
+    transform = painter.deviceTransform()
+    painter.save()
+    if transform.isRotating():
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.translate(rect.topLeft())
+        painter.scale(rect.width() / ICON_SIZE, rect.height() / ICON_SIZE)
+    else:
+        area = transform.mapRect(rect)
+        pixel = max(1, int(area.width() / ICON_SIZE + 0.5))
+        margin = (area.width() - pixel * ICON_SIZE) / 2
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        target = QTransform(pixel, 0, 0, pixel, round(area.left() + margin), round(area.top() + margin))
+        # Qt adds the scale of the screen and the position of the widget to every transform
+        inverse, _ = (painter.worldTransform().inverted()[0] * transform).inverted()
+        painter.setTransform(target * inverse)
+    painter.fillPath(_icons()[name], QColor(color))
+    painter.restore()
 
 
-def icon_pixmap(name: str, color: str, size: int = 16) -> QPixmap:
+def _new_pixmap(size: float) -> QPixmap:
     ratio = QApplication.instance().devicePixelRatio()
-    pixmap = QPixmap(QSize(size, size) * ratio)
+    pixmap = QPixmap(round(size * ratio), round(size * ratio))
     pixmap.setDevicePixelRatio(ratio)
     pixmap.fill(Qt.GlobalColor.transparent)
+    return pixmap
+
+
+def app_pixmap(size: int) -> QPixmap:
+    pixmap = _new_pixmap(size)
     painter = QPainter(pixmap)
-    paint_icon(painter, name, QRectF(0, 0, size, size), color)
+    QSvgRenderer(str(RESOURCES / "icons" / "app.svg")).render(painter, QRectF(0, 0, size, size))
     painter.end()
     return pixmap
 
 
-def icon(name: str, color: str | None = None, size: int = 16) -> QIcon:
-    return QIcon(icon_pixmap(name, color or theme.colors.icon, size))
+def icon_pixmap(name: str, color: str, size: float = ICON_SIZE) -> QPixmap:
+    ratio = QApplication.instance().devicePixelRatio()
+    pixel = max(1, int(size * ratio / ICON_SIZE + 0.5))
+    pixmap = _new_pixmap(pixel * ICON_SIZE / ratio)
+    painter = QPainter(pixmap)
+    paint_icon(painter, name, QRectF(0, 0, pixmap.width() / ratio, pixmap.height() / ratio), color)
+    painter.end()
+    return pixmap
+
+
+def icon(name: str, color: str | None = None) -> QIcon:
+    # Qt shrinks icons that are too large, which would blur them
+    ratio = QApplication.instance().devicePixelRatio()
+    return QIcon(icon_pixmap(name, color or theme.colors.icon, ICON_SIZE * int(ratio) / ratio))
 
 
 def alpha(color: str, value: float) -> QColor:
@@ -278,14 +315,14 @@ def style_sheet(c: Colors) -> str:
     QMenu::icon {{ padding-left: 6px; }}
 
     QCheckBox::indicator, QRadioButton::indicator {{
-        width: 14px; height: 14px; border: 1px solid {c.muted}; background: {c.input};
+        width: 16px; height: 16px; border: 1px solid {c.muted}; background: {c.input};
     }}
     QCheckBox::indicator {{ border-radius: 2px; }}
-    QRadioButton::indicator {{ border-radius: 8px; }}
+    QRadioButton::indicator {{ border-radius: 9px; }}
     QCheckBox::indicator:checked, QRadioButton::indicator:checked {{
         background: {ORANGE}; border-color: {ORANGE};
     }}
-    QRadioButton::indicator:checked {{ image: none; border: 4px solid {ORANGE}; background: white; width: 8px; height: 8px; }}
+    QRadioButton::indicator:checked {{ image: none; border: 4px solid {ORANGE}; background: white; width: 10px; height: 10px; }}
     QCheckBox::indicator:checked {{ image: url({(RESOURCES / "icons" / "check.svg").as_posix()}); }}
     QCheckBox::indicator:disabled {{ border-color: {c.divider}; background: {c.hover}; }}
 

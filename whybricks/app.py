@@ -22,7 +22,7 @@ def main() -> None:
     for noisy in ("dbus_fast", "asyncio"):
         logging.getLogger(noisy).setLevel(logging.INFO)
 
-    if not (VENDOR / "icons.json").exists():
+    if not (VENDOR / "docs").exists():
         sys.exit("Some files are missing. Run this first: python scripts/fetch_assets.py")
 
     # needed to load the web view for the docs later

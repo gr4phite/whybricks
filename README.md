@@ -58,7 +58,7 @@ hub, which can also fail in the ways that real ones do. It needs `dbus-daemon`.
   `session.py` is what the user interface talks to.
 - `whybricks/python`: compiling, and code completion in a separate process.
 - `whybricks/files.py`, `whybricks/git.py`: the open project.
-- `whybricks/ui`: Qt widgets. Colors and icons are in `theme.py`.
+- `whybricks/ui`: Qt widgets. Colors are in `theme.py` and icons are drawn in `resources/icons.txt`.
 - `whybricks/resources/en.json`: all texts.
 
 To update the firmware or docs, change the versions in `scripts/fetch_assets.py` and
@@ -66,7 +66,7 @@ To update the firmware or docs, change the versions in `scripts/fetch_assets.py`
 
 ## Credits
 
-Icons, images, docs, firmware and code completion come from [The Pybricks
+Images, docs, firmware and code completion come from [The Pybricks
 Authors](https://github.com/pybricks) (MIT). Many of the texts started out as the ones in
 its MIT-licensed source. Other licenses are listed in the app under *About → Licenses*. LEGO® is a trademark of the LEGO Group of companies which does not sponsor, authorize or endorse
 this app.

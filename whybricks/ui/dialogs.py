@@ -33,7 +33,7 @@ from whybricks.hub.protocol import HubKind
 from whybricks.hub.session import HubSession
 from whybricks.hub.usb import UsbHub
 from whybricks.i18n import tr
-from whybricks.ui.theme import ON_ORANGE, icon_pixmap, paint_icon, theme
+from whybricks.ui.theme import app_pixmap, icon_pixmap, paint_icon, theme
 from whybricks.ui.widgets import (
     Dialog,
     FileNameField,
@@ -159,7 +159,7 @@ class DeleteDialog(Dialog):
         row = QHBoxLayout()
         row.setSpacing(20)
         picture = QLabel()
-        picture.setPixmap(icon_pixmap("trash", "#ac2f33", 40))
+        picture.setPixmap(icon_pixmap("trash", "#ac2f33", 32))
         row.addWidget(picture, 0, Qt.AlignmentFlag.AlignTop)
         row.addWidget(label(tr("explorer/deleteFileAlert.message", fileName=name)), 1)
         self.body.setContentsMargins(20, 20, 20, 20)
@@ -235,8 +235,8 @@ class _HubDelegate(QStyledItemDelegate):
             pixmap.setDevicePixelRatio(ratio)
             painter.drawPixmap(rect.left() + 8, rect.top() + 8, pixmap)
         else:
-            area = QRectF(rect.left() + 20, rect.top() + 20, 24, 24)
-            paint_icon(painter, "cell-tower", area, c.on_active if selected else c.icon)
+            area = QRectF(rect.left() + 16, rect.top() + 16, 32, 32)
+            paint_icon(painter, "logo", area, c.on_active if selected else c.icon)
         text = rect.adjusted(68, 10, -50, -10)
         painter.setPen(QColor(c.on_active if selected else c.text))
         painter.drawText(
@@ -404,7 +404,7 @@ class AboutDialog(Dialog):
         row = QHBoxLayout()
         row.setSpacing(10)
         picture = QLabel()
-        picture.setPixmap(icon_pixmap("app", ON_ORANGE, 72))
+        picture.setPixmap(app_pixmap(64))
         row.addWidget(picture, 0, Qt.AlignmentFlag.AlignTop)
         texts = QVBoxLayout()
         texts.setSpacing(8)
@@ -433,12 +433,11 @@ def _license_texts() -> dict[str, tuple[str, str, str]]:
     """Finds the author, license and license text of everything we ship."""
     result = {}
     for name, title, author in (
-        ("pybricks-code", "Pybricks Code (icons)", "The Pybricks Authors"),
+        ("pybricks-code", "Pybricks Code (texts)", "The Pybricks Authors"),
         ("pybricks-firmware", "@pybricks/firmware", "The Pybricks Authors"),
         ("pybricks-ide-docs", "@pybricks/ide-docs", "The Pybricks Authors"),
         ("pybricks-images", "@pybricks/images", "The Pybricks Authors"),
         ("pybricks-jedi", "@pybricks/jedi", "The Pybricks Authors"),
-        ("blueprintjs-icons", "@blueprintjs/icons", "Palantir Technologies"),
     ):
         file = VENDOR / "licenses" / f"{name}.txt"
         if file.exists():

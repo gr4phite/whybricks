@@ -49,7 +49,7 @@ from whybricks.ui.installer import Installer
 from whybricks.ui.panels import CameraView, Docs, Explorer, Settings, StatusBar
 from whybricks.ui.projects import ProjectMenu, remember_project
 from whybricks.ui.terminal import Terminal
-from whybricks.ui.theme import ON_ORANGE, icon_pixmap, theme
+from whybricks.ui.theme import app_pixmap, theme
 from whybricks.ui.tour import Tour, make_steps
 from whybricks.ui.widgets import (
     Dialog,
@@ -99,14 +99,14 @@ class MainWindow(QWidget):
     # layout
 
     def _build(self) -> None:
-        self.explorer_button = ToolbarButton("document", tr("toolbar/buttons/explorer.label"))
+        self.explorer_button = ToolbarButton("files", tr("toolbar/buttons/explorer.label"))
         self.settings_button = ToolbarButton("cog", tr("toolbar/buttons/settings.label"))
         self.usb_button = ToolbarButton("usb-disconnected", tr("toolbar/buttons/usb.label"))
         self.bluetooth_button = ToolbarButton("bluetooth-disconnected", tr("toolbar/buttons/bluetooth.label"))
         self.run_button = ToolbarButton("run", tr("toolbar/buttons/run.label"))
         self.stop_button = ToolbarButton("stop", tr("toolbar/buttons/stop.label"))
         self.repl_button = ToolbarButton("repl", tr("toolbar/buttons/repl.label"))
-        self.sponsor_button = ToolbarButton("sponsor", tr("toolbar/buttons/sponsor.label"))
+        self.sponsor_button = ToolbarButton("heart", tr("toolbar/buttons/sponsor.label"))
         self.sponsor_button.setToolTip(tr("toolbar/buttons/sponsor.tooltip.action"))
 
         toolbar = QHBoxLayout()
@@ -172,7 +172,7 @@ class MainWindow(QWidget):
 
         self._docs_button = FloatingButton("manual", self._above)
         self._terminal_button = FloatingButton("console", self._above)
-        self._camera_button = FloatingButton("mobile-phone", self._above)
+        self._camera_button = FloatingButton("camera", self._above)
         self._floating = (self._docs_button, self._terminal_button, self._camera_button)
         self._above.installEventFilter(self)
 
@@ -878,5 +878,5 @@ class MainWindow(QWidget):
 def app_icon() -> QIcon:
     result = QIcon()
     for size in (16, 32, 64, 128, 256):
-        result.addPixmap(icon_pixmap("app", ON_ORANGE, size))
+        result.addPixmap(app_pixmap(size))
     return result

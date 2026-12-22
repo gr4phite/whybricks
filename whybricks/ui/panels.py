@@ -441,7 +441,7 @@ class Welcome(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self._angle = -20.0
+        self._angle = 0.0
         self._speed = 0.0
         self._timer = QTimer(self, interval=16)
         self._timer.timeout.connect(self._step)
@@ -467,7 +467,7 @@ class Welcome(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(), QColor(theme.colors.main))
-        size = min(self.width(), self.height()) / 80 * 50
+        size = min(self.width(), self.height()) // 32 * 16
         painter.translate(self.width() / 2, self.height() / 2)
         painter.rotate(self._angle)
         paint_icon(painter, "logo", QRectF(-size / 2, -size / 2, size, size), theme.colors.logo)
@@ -529,7 +529,7 @@ class CameraView(QWidget):
         self._settings = settings
         self._camera = None
         self._image = None
-        self._select = IconButton("mobile-video", tr("camera.select"), self._choose, "#abb3bf")
+        self._select = IconButton("camera", tr("camera.select"), self._choose, "#abb3bf")
         self._select.setParent(self)
 
     def resizeEvent(self, event) -> None:

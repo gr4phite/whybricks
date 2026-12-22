@@ -15,3 +15,14 @@ def test_all_strings_exist():
 
 def test_no_mention_of_browsers():
     assert not [k for k, v in STRINGS.items() if "browser" in v.lower()]
+
+
+def test_all_icons_exist():
+    text = (ROOT / "resources" / "icons.txt").read_text()
+    icons = {b.splitlines()[0]: b.splitlines()[1:] for b in text.split("\n\n")[1:]}
+    for name, rows in icons.items():
+        assert len(rows) <= 16 and len({len(r) for r in rows}) == 1 and len(rows[0]) <= 16, name
+        assert not set("".join(rows)) - set("#."), name
+    used = re.findall(r'(?:icon|pixmap|Button|MenuButton)\(\s*"([a-z][a-z-]+)"', SOURCE)
+    assert len(used) > 30
+    assert not set(used) - set(icons)

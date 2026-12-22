@@ -65,17 +65,12 @@ PACKAGES = {
         "./": "jedi/",
         "LICENSE": "licenses/pybricks-jedi.txt",
     },
-    f"{NPM}/@blueprintjs/icons/-/icons-5.10.0.tgz": {
-        "lib/esm/generated/16px/paths/": "icons/",
-        "LICENSE": "licenses/blueprintjs-icons.txt",
-    },
 }
 
 KEEP = {
     "firmware/": re.compile(r"\.zip$"),
     "images/": re.compile(r"^hub-.*\.png$"),
     "jedi/": re.compile(r"^pybricks(_jedi)?-.*\.whl$"),
-    "icons/": re.compile(r"\.js$"),
 }
 
 
@@ -89,7 +84,6 @@ def main() -> None:
     lock = {} if update else json.loads(LOCK.read_text())
     staging = VENDOR.with_name("vendor.tmp")
     shutil.rmtree(staging, ignore_errors=True)
-    icons = {}
 
     def fetch(url: str) -> bytes:
         print("fetching", url.rsplit("/", 1)[-1], flush=True)
@@ -111,9 +105,7 @@ def main() -> None:
     def unpack(dest: str, name: str, data: bytes) -> None:
         if dest in KEEP and not KEEP[dest].search(name):
             return
-        if dest == "icons/":
-            icons[name.removesuffix(".js")] = re.findall(r'"([^"]+)"', data.decode().split("//")[0])
-        elif dest == "jedi/":
+        if dest == "jedi/":
             with zipfile.ZipFile(io.BytesIO(data)) as wheel:
                 for member in wheel.namelist():
                     if not member.endswith("/"):
@@ -138,8 +130,6 @@ def main() -> None:
                         unpack(dest, name, data)
                     elif source.endswith("/") and name.startswith(source):
                         unpack(dest, name.removeprefix(source), data)
-
-    store("icons.json", json.dumps(icons).encode())
 
     if update:
         LOCK.write_text(json.dumps(lock, indent=4) + "\n")

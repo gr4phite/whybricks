@@ -58,10 +58,10 @@ KIND_ICONS = {
     1: ("function", "#8764b8"),
     4: ("variable", "#c2540a"),
     5: ("cube", "#d67e00"),
-    8: ("box", "#5f6b7c"),
+    8: ("archive", "#5f6b7c"),
     9: ("build", "#5f6b7c"),
     17: ("key", "#5f6b7c"),
-    27: ("new-text-box", "#5f6b7c"),
+    27: ("code", "#5f6b7c"),
 }
 
 

@@ -1,12 +1,13 @@
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QTextCursor
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QTextCursor
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from whybricks.ui.editor import CodeEditor, make_document
 from whybricks.ui.editor_tools import FindBar, fuzzy_score
 from whybricks.ui.highlighter import is_code
+from whybricks.ui.theme import paint_icon
 
 Key = Qt.Key
 CTRL = Qt.KeyboardModifier.ControlModifier
@@ -209,3 +210,33 @@ def test_highlighting_survives_odd_input(editor):
         cursor = QTextCursor(editor.document())
         cursor.movePosition(QTextCursor.MoveOperation.End)
         is_code(editor.document(), cursor.position())
+
+
+@pytest.mark.parametrize("ratio, pixel", [(1, 1), (1.25, 1), (1.5, 2), (2, 2)])
+def test_icons_are_sharp(app, ratio, pixel):
+    """Also in a widget that is not in the corner of the window."""
+
+    class Icon(QWidget):
+        def paintEvent(self, event):
+            paint_icon(QPainter(self), "stop", QRectF(4, 4, 16, 16), "#ff0000")
+
+    window = QWidget()
+    window.setStyleSheet("background: white")
+    child = Icon(window)
+    child.setGeometry(33, 17, 24, 24)
+    image = QImage(round(80 * ratio), round(80 * ratio), QImage.Format.Format_RGB32)
+    image.setDevicePixelRatio(ratio)
+    image.fill(QColor("white"))
+    window.resize(80, 80)
+    window.render(image)
+    red = [
+        (x, y)
+        for x in range(image.width())
+        for y in range(image.height())
+        if image.pixelColor(x, y) == QColor("red")
+    ]
+    # the icon is a square of 12 pixels, without any blended edges
+    assert len(red) == (12 * pixel) ** 2
+    assert {image.pixelColor(x, y).name() for x in range(80) for y in range(80)} == {"#ffffff", "#ff0000"}
+    center = sum(x for x, _ in red) / len(red) / ratio, sum(y for _, y in red) / len(red) / ratio
+    assert abs(center[0] - 45) < 1.1 and abs(center[1] - 29) < 1.1
