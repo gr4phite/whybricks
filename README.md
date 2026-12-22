@@ -1,0 +1,63 @@
+<img src="assets/icon.svg" width="64" height="64" alt="">
+
+# Whybricks
+
+A native desktop editor for [Pybricks](https://pybricks.com) hubs. It covers
+what [Pybricks Code](https://code.pybricks.com) does for Python programs, without a browser. There is no block
+coding.
+
+Whybricks is an independent project. It is not made or supported by the Pybricks team.
+
+## Run
+
+Needs Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
+
+```sh
+uv run scripts/fetch_assets.py   # once: firmware, docs, images and videos (86 MB)
+uv run whybricks
+```
+
+*Settings → Add to applications menu* does what it says, on Linux.
+
+Programs are normal files in `Documents/Whybricks`. Set `WHYBRICKS_FILES` to use another folder. Backups from
+Pybricks Code can be imported.
+
+## Hubs
+
+| | Bluetooth | USB | Install Pybricks | Restore LEGO firmware |
+|---|---|---|---|---|
+| Move, City, Technic | yes | – | Bluetooth | with the LEGO app |
+| SPIKE Prime, Essential, Robot Inventor | yes | yes | USB | USB |
+| EV3 | – | yes | USB | USB |
+
+On Linux, USB needs access rules. The app offers to install them.
+
+Developed and tested on Linux. Nothing is known to prevent it from working on macOS and Windows, but nobody has
+tried yet.
+
+If something is wrong with a connection, `uv run whybricks --debug` shows what happens.
+
+## Develop
+
+```sh
+uv run pytest
+```
+
+The tests don't need a hub. `tests/fake_bluez.py` is a stand-in for the Linux Bluetooth service with a virtual
+hub, which can also fail in the ways that real ones do. It needs `dbus-daemon`.
+
+- `whybricks/hub`: protocol, Bluetooth, USB and firmware. Runs asyncio on its own thread (`runner.py`).
+  `session.py` is what the user interface talks to.
+- `whybricks/python`: compiling, and code completion in a separate process.
+- `whybricks/ui`: Qt widgets. Colors and icons are in `theme.py`.
+- `whybricks/resources/en.json`: all texts.
+
+To update the firmware or docs, change the versions in `scripts/fetch_assets.py` and
+`whybricks/constants.py`, then run `scripts/fetch_assets.py --update-lock`.
+
+## Credits
+
+Icons, images, docs, firmware and code completion come from [The Pybricks
+Authors](https://github.com/pybricks) (MIT). Many of the texts started out as the ones in
+its MIT-licensed source. Other licenses are listed in the app under *About → Licenses*. LEGO® is a trademark of the LEGO Group of companies which does not sponsor, authorize or endorse
+this app.
