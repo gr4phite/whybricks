@@ -19,8 +19,16 @@ uv run whybricks
 
 *Settings → Add to applications menu* does what it says, on Linux.
 
-Programs are normal files in `Documents/Whybricks`. Set `WHYBRICKS_FILES` to use another folder. Backups from
-Pybricks Code can be imported.
+## Projects and git
+
+A project is a folder with `.py` files. New ones go in `Documents/Whybricks`, and the menu above the file list
+opens any other folder. Set `WHYBRICKS_FILES` to put new projects somewhere else. A `.zip` made with *Backup all
+files* in Pybricks Code can be imported.
+
+Programs can import modules from their own folder and from the main folder of the project.
+
+If the project is a git repository, its branch is shown below the file list, with buttons to commit, pull and push.
+This uses the `git` on your computer with your own settings. Merging conflicts is up to you, in a terminal.
 
 ## Hubs
 
@@ -49,6 +57,7 @@ hub, which can also fail in the ways that real ones do. It needs `dbus-daemon`.
 - `whybricks/hub`: protocol, Bluetooth, USB and firmware. Runs asyncio on its own thread (`runner.py`).
   `session.py` is what the user interface talks to.
 - `whybricks/python`: compiling, and code completion in a separate process.
+- `whybricks/files.py`, `whybricks/git.py`: the open project.
 - `whybricks/ui`: Qt widgets. Colors and icons are in `theme.py`.
 - `whybricks/resources/en.json`: all texts.
 
