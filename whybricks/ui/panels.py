@@ -18,7 +18,7 @@ from whybricks.files import FileStorage
 from whybricks.hub.session import HubSession, Link
 from whybricks.i18n import tr
 from whybricks.python.completion import CompletionEngine, CompletionStatus
-from whybricks.ui.theme import GREEN, ON_ORANGE, RED, icon_pixmap, paint_icon, theme
+from whybricks.ui.theme import GREEN, ON_ORANGE, RED, icon, icon_pixmap, paint_icon, theme
 from whybricks.ui.widgets import (
     Divider,
     DropButton,
@@ -73,6 +73,29 @@ class FileItem(QWidget):
     def _delete(self) -> None:
         self._explorer.delete_wanted.emit(self.name)
 
+    def contextMenuEvent(self, event) -> None:
+        self.setFocus()
+        is_main = self.name == self._explorer.main
+        menu = QMenu(self)
+
+        def add(key: str, icon_name: str, action, shortcut: str = "") -> None:
+            text = tr(f"explorer.menu.{key}")
+            item = menu.addAction(icon(icon_name), f"{text}\t{shortcut}" if shortcut else text)
+            item.triggered.connect(lambda: action())
+
+        add("run", "play", lambda: self._explorer.run_wanted.emit(self.name))
+        add(
+            "main",
+            "tick" if is_main else "flag",
+            lambda: self._explorer.main_wanted.emit("" if is_main else self.name),
+        )
+        menu.addSeparator()
+        add("rename", "edit", self._rename, "F2")
+        add("duplicate", "duplicate", self._duplicate, "Ctrl-D")
+        add("export", "import", self._export, "Ctrl-E")
+        add("delete", "trash", self._delete, "Del")
+        menu.exec(event.globalPos())
+
     def _update_buttons(self) -> None:
         for b in self._buttons:
             b.setVisible(self.underMouse() or self.hasFocus())
@@ -95,8 +118,9 @@ class FileItem(QWidget):
         if self.underMouse() or self.hasFocus():
             painter.fillRect(self.rect(), QColor(c.hover))
         active = self.name == self._explorer.active
-        color = c.active if active else c.icon
-        paint_icon(painter, "document", QRectF(5, 7, 16, 16), color)
+        is_main = self.name == self._explorer.main
+        color = c.active if active else c.accent if is_main else c.icon
+        paint_icon(painter, "flag" if is_main else "document", QRectF(5, 7, 16, 16), color)
         painter.setPen(QColor(c.active if active else c.text))
         has_buttons = self._buttons[0].isVisible()
         change = "" if has_buttons else self._explorer.changes.get(self.name, "")
@@ -156,6 +180,9 @@ class Explorer(QWidget):
     duplicate_wanted = Signal(str)
     export_wanted = Signal(str)
     delete_wanted = Signal(str)
+    run_wanted = Signal(str)
+    # empty to have no main program
+    main_wanted = Signal(str)
     archive_wanted = Signal()
     import_wanted = Signal(list)
     create_wanted = Signal()
@@ -165,6 +192,7 @@ class Explorer(QWidget):
         super().__init__()
         self.storage = storage
         self.active: str | None = None
+        self.main: str | None = None
         self.changes: dict[str, str] = {}
         self._items: list[FileItem] = []
         self._typed = ""
@@ -226,6 +254,12 @@ class Explorer(QWidget):
     def set_active(self, name: str | None) -> None:
         self.active = name
         for item in self._items:
+            item.update()
+
+    def set_main(self, name: str | None) -> None:
+        self.main = name
+        for item in self._items:
+            item.setToolTip(tr("explorer.treeItem.mainTooltip") if item.name == name else "")
             item.update()
 
     def move_focus(self, item: FileItem, key: Qt.Key) -> None:

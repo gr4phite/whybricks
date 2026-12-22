@@ -269,7 +269,7 @@ class MainWindow(QWidget):
         self.settings_button.clicked.connect(lambda: self._toggle_sidebar("settings_panel"))
         self.bluetooth_button.clicked.connect(self._toggle_bluetooth)
         self.usb_button.clicked.connect(self._toggle_usb)
-        self.run_button.clicked.connect(self.run_program)
+        self.run_button.clicked.connect(lambda: self.run_program())
         self.stop_button.clicked.connect(self.session.stop_program)
         self.repl_button.clicked.connect(self.session.start_repl)
         self._docs_button.clicked.connect(lambda: self._toggle_view(self.docs, self._outer))
@@ -299,6 +299,10 @@ class MainWindow(QWidget):
         self.explorer.duplicate_wanted.connect(self.duplicate_file)
         self.explorer.export_wanted.connect(self.export_file)
         self.explorer.delete_wanted.connect(self.delete_file)
+        self.explorer.run_wanted.connect(self.run_program)
+        self.explorer.main_wanted.connect(self.set_main_program)
+        self._storage.renamed.connect(self._renamed)
+        self._storage.list_changed.connect(self._update)
         self.explorer.archive_wanted.connect(self.archive_files)
         self.explorer.import_wanted.connect(self.import_files)
         self.explorer.projects_wanted.connect(self._show_projects)
@@ -378,12 +382,16 @@ class MainWindow(QWidget):
                 busy=mine and busy,
             )
 
+        self.explorer.set_main(self.main_program)
+        program = self.main_program or self.editor_panel.active
         run = "toolbar/buttons/run.tooltip."
         self.run_button.set_state(
-            enabled=session.can_run and self.editor_panel.active is not None,
+            enabled=session.can_run and program is not None,
             tooltip=tr(run + "progress", percent=percent(session.progress))
             if session.progress
-            else tr(run + "action", key="F5"),
+            else tr(run + "action", fileName=program, key="F5")
+            if program
+            else tr(run + "none", key="F5"),
             busy=session.runtime == Runtime.LOADING,
             progress=session.progress,
         )
@@ -459,13 +467,31 @@ class MainWindow(QWidget):
         ):
             self.session.connect_usb(new.pop(), quiet=True)
 
-    def run_program(self) -> None:
-        name = self.editor_panel.active
+    @property
+    def main_program(self) -> str | None:
+        """What to run no matter which file is open, if the user chose something."""
+        name = self._settings.value(f"project/main-{self._storage.key}", "")
+        return name if self._storage.exists(name) else None
+
+    def set_main_program(self, name: str) -> None:
+        self._settings.setValue(f"project/main-{self._storage.key}", name)
+        self._update()
+
+    def _renamed(self, old: str, new: str) -> None:
+        if self._settings.value(f"project/main-{self._storage.key}", "") == old:
+            self.set_main_program(new)
+
+    def run_program(self, name: str = "") -> None:
+        name = name or self.main_program or self.editor_panel.active
         if not name or not self.session.can_run:
             return
         self.toaster.dismiss("mpy.error")
         self.editor_panel.save()
-        self.session.run_program(name, self.editor_panel.text, self.editor_panel.contents())
+        files = self.editor_panel.contents()
+        if name in files:
+            self.session.run_program(name, files[name], files)
+        else:
+            self.show_failure("notifications.editor.failedToOpenFile", OSError(name))
 
     def _send_input(self, text: str) -> None:
         if not self.session.send_input(text):
@@ -475,6 +501,10 @@ class MainWindow(QWidget):
         if self.terminal.isHidden():
             self._toggle_view(self.terminal, self._middle)
         self.terminal.setFocus()
+
+    def goto(self, name: str, line: int) -> None:
+        if self.editor_panel.open(name):
+            self.editor_panel.editor.goto_line(line)
 
     def check_syntax(self) -> None:
         if not self.editor_panel.active:
@@ -835,11 +865,9 @@ class MainWindow(QWidget):
         if error.location and self._storage.exists(error.location[0]):
             name, line = error.location
 
-            def goto() -> None:
-                if self.editor_panel.open(name):
-                    self.editor_panel.editor.goto_line(line)
-
-            toast.add_buttons(("code", tr("mpy/alerts.compilerError.gotoErrorButton"), goto, True))
+            toast.add_buttons(
+                ("code", tr("mpy/alerts.compilerError.gotoErrorButton"), lambda: self.goto(name, line), True)
+            )
         self.toaster.show_toast(toast, "mpy.error", 0)
 
     def changeEvent(self, event) -> None:
