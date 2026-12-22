@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from whybricks import __version__
-from whybricks.constants import APP_NAME, FIRMWARE_VERSION, LEGO, RESOURCES, URL_TEAM, URL_WEBSITE, VENDOR
+from whybricks.constants import APP_NAME, FIRMWARE_VERSION, LEGO, RESOURCES, URL_WEBSITE, VENDOR
 from whybricks.hub import ble
 from whybricks.hub.firmware import Hub
 from whybricks.hub.protocol import HubKind
@@ -499,31 +499,6 @@ class LicensesDialog(Dialog):
             f"{bold(tr('licenses.licenseLabel'))} {license_name}"
         )
         self._text.setPlainText(text)
-
-
-class SponsorDialog(Dialog):
-    def __init__(self, window: QWidget):
-        super().__init__(window, tr("sponsor.title", pybricks="Pybricks"), "heart")
-        color = theme.colors.accent
-        team = f'<a href="{URL_TEAM}" style="color: {color}">{tr("sponsor.whoAreWe.team.team")}</a>'
-        reasons = ("keepPybricksFree", "supportNewHubs", "writeDocs", "exploreFeatures", "supportOthers")
-        items = "".join(f"<li>{tr(f'sponsor.donateReason.{r}')}</li>" for r in reasons)
-        for text, role in (
-            (tr("sponsor.whoAreWe.heading"), "title"),
-            (tr("sponsor.whoAreWe.team.about", team=team), ""),
-            (tr("sponsor.whoAreWe.mission"), ""),
-            (tr("sponsor.whyDonate.heading"), "title"),
-            (tr("sponsor.whyDonate.body") + f"<ul>{items}</ul>", ""),
-            (tr("sponsor.donateOptions.heading"), "title"),
-            (tr("sponsor.donateOptions.options"), ""),
-            (tr("sponsor.donateOptions.thanks", appName=APP_NAME), ""),
-        ):
-            self.body.addWidget(label(text, role))
-        self.add_buttons(
-            button("GitHub Sponsors ↗", lambda: open_url("https://github.com/sponsors/pybricks"), "primary"),
-            button("Patreon ↗", lambda: open_url("https://www.patreon.com/pybricks"), "primary"),
-            button("PayPal ↗", lambda: open_url("https://paypal.me/pybricks"), "primary"),
-        )
 
 
 RULES = RESOURCES / "70-pybricks.rules"

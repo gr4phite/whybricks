@@ -37,7 +37,6 @@ from whybricks.ui.dialogs import (
     NewFileDialog,
     ReplaceAction,
     ReplaceDialog,
-    SponsorDialog,
     UsbChooser,
     needs_usb_rules,
 )
@@ -106,8 +105,6 @@ class MainWindow(QWidget):
         self.run_button = ToolbarButton("run", tr("toolbar/buttons/run.label"))
         self.stop_button = ToolbarButton("stop", tr("toolbar/buttons/stop.label"))
         self.repl_button = ToolbarButton("repl", tr("toolbar/buttons/repl.label"))
-        self.sponsor_button = ToolbarButton("heart", tr("toolbar/buttons/sponsor.label"))
-        self.sponsor_button.setToolTip(tr("toolbar/buttons/sponsor.tooltip.action"))
 
         toolbar = QHBoxLayout()
         toolbar.setContentsMargins(15, 10, 15, 10)
@@ -116,7 +113,6 @@ class MainWindow(QWidget):
         toolbar.addWidget(ToolbarGroup(self.usb_button, self.bluetooth_button))
         toolbar.addWidget(ToolbarGroup(self.run_button, self.stop_button, self.repl_button))
         toolbar.addStretch()
-        toolbar.addWidget(ToolbarGroup(self.sponsor_button))
 
         self.explorer = Explorer(self._storage)
         self.settings_panel = Settings(desktop.can_install())
@@ -278,7 +274,6 @@ class MainWindow(QWidget):
         self.run_button.clicked.connect(self.run_program)
         self.stop_button.clicked.connect(self.session.stop_program)
         self.repl_button.clicked.connect(self.session.start_repl)
-        self.sponsor_button.clicked.connect(lambda: SponsorDialog(self).popup())
         self._docs_button.clicked.connect(lambda: self._toggle_view(self.docs, self._outer))
         self._terminal_button.clicked.connect(lambda: self._toggle_view(self.terminal, self._middle))
         self._camera_button.clicked.connect(lambda: self._toggle_view(self.camera, self._upper))
