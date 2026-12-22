@@ -190,6 +190,7 @@ class EditorPanel(QWidget):
         self.editor.textChanged.connect(self._text_changed)
         storage.changed_externally.connect(self._changed_externally)
         storage.renamed.connect(self._renamed)
+        storage.list_changed.connect(self._close_missing)
         self._update()
 
     def eventFilter(self, watched, event: QEvent) -> bool:
@@ -255,10 +256,18 @@ class EditorPanel(QWidget):
             # it can only get the focus after it is visible
             self.editor.setFocus()
 
+    @property
+    def _open_files_key(self) -> str:
+        return f"editor/openFiles-{self._storage.key}"
+
+    @property
+    def _states_key(self) -> str:
+        return f"editor/states-{self._storage.key}"
+
     def _update(self) -> None:
         self._stack_layout.setCurrentIndex(0 if self.active is None else 1)
         self.tabs.update_tabs(list(self._files), self.active)
-        self._settings.setValue("editor/openFiles", json.dumps(self._history))
+        self._settings.setValue(self._open_files_key, json.dumps(self._history))
         self._stack.setAccessibleName(self.active or tr("editor.welcome"))
         self.active_changed.emit(self.active)
 
@@ -295,12 +304,32 @@ class EditorPanel(QWidget):
     def restore(self) -> None:
         """Opens the files that were open last time."""
         try:
-            names = json.loads(self._settings.value("editor/openFiles", "[]"))
+            names = json.loads(self._settings.value(self._open_files_key, "[]"))
         except ValueError:
             names = []
         for name in names:
             if self._storage.exists(name) and self._storage.lock(name):
                 self.open(name)
+
+    def _close_missing(self) -> None:
+        """Closes files that are gone, for example in another git branch."""
+        for name, file in list(self._files.items()):
+            if not self._storage.exists(name) and not file.is_modified:
+                self.close_file(name, save=False)
+
+    def close_project(self) -> bool:
+        """Closes everything, but remembers what was open. Returns False if saving failed."""
+        self.save()
+        if any(f.is_modified for f in self._files.values()):
+            return False
+        self._remember_state()
+        history = self._settings.value(self._open_files_key)
+        self.active = None
+        for name in list(self._files):
+            self.close_file(name, save=False)
+        self._activate(None)
+        self._settings.setValue(self._open_files_key, history)
+        return True
 
     # contents
 
@@ -381,11 +410,11 @@ class EditorPanel(QWidget):
         states = self._load_states()
         states[file.name] = {"position": file.position, "anchor": file.anchor, "scroll": file.scroll}
         states = {n: s for n, s in states.items() if self._storage.exists(n)}
-        self._settings.setValue("editor/states", json.dumps(states))
+        self._settings.setValue(self._states_key, json.dumps(states))
 
     def _load_states(self) -> dict:
         try:
-            return json.loads(self._settings.value("editor/states", "{}"))
+            return json.loads(self._settings.value(self._states_key, "{}"))
         except ValueError:
             return {}
 

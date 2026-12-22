@@ -1,7 +1,7 @@
 """Runs Pybricks' code completion in its own process.
 
 Reads requests from stdin and writes results to stdout, one JSON object per
-line. Usage: completion_worker.py <folder with pybricks_jedi> <user folder>
+line. Usage: completion_worker.py <folder with pybricks_jedi>
 """
 
 import json
@@ -9,12 +9,21 @@ import sys
 from pathlib import Path
 
 
+def find_modules(folders: list[str]) -> set[str]:
+    modules = set()
+    for folder in map(Path, folders):
+        modules |= {p.stem for p in folder.glob("*.py")}
+        for p in folder.glob("[!.]*/*.py"):
+            modules |= {p.parent.name, f"{p.parent.name}.{p.stem}"}
+    return modules
+
+
 def main() -> None:
-    package_folder, user_folder = sys.argv[1:]
+    (package_folder,) = sys.argv[1:]
     # results go to the real stdout, so nothing else may end up there
     output, sys.stdout = sys.stdout, sys.stderr
     sys.path.insert(0, package_folder)
-    sys.path.append(user_folder)
+    own_path = list(sys.path)
 
     def send(message: dict) -> None:
         output.write(json.dumps(message) + "\n")
@@ -37,7 +46,8 @@ def main() -> None:
     for line in sys.stdin:
         request = json.loads(line)
         try:
-            pybricks_jedi.update_user_modules({p.stem for p in Path(user_folder).glob("*.py")})
+            sys.path[:] = own_path + request["folders"]
+            pybricks_jedi.update_user_modules(find_modules(request["folders"]))
             function = functions[request["kind"]]
             result = json.loads(function(request["code"], request["line"], request["column"]))
         except Exception as e:

@@ -36,16 +36,17 @@ def main() -> None:
     font.setPixelSize(14)
     app.setFont(font)
 
-    from whybricks.files import FileStorage, default_folder
+    from whybricks.files import FileStorage
     from whybricks.hub.runner import AsyncRunner
     from whybricks.ui.main_window import MainWindow, app_icon
+    from whybricks.ui.projects import last_project
     from whybricks.ui.theme import theme
 
     settings = QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, APP_ID, APP_ID)
     theme.load(settings)
     app.setWindowIcon(app_icon())
     runner = AsyncRunner()
-    window = MainWindow(settings, FileStorage(default_folder()), runner)
+    window = MainWindow(settings, FileStorage(last_project(settings)), runner)
     window.show()
     QTimer.singleShot(0, window.start)
 

@@ -24,10 +24,11 @@ class CompletionStatus(Enum):
 class CompletionEngine(QObject):
     status_changed = Signal()
 
-    def __init__(self, folder: Path, parent: QObject | None = None):
+    def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self.status = CompletionStatus.UNKNOWN
-        self._folder = folder
+        # where the modules of the user are
+        self.folders: list[str] = []
         self._count = 0
         self._restarts = 0
         self._busy: tuple[int, str, Callable] | None = None
@@ -47,7 +48,7 @@ class CompletionEngine(QObject):
     def start(self) -> None:
         self._set_status(CompletionStatus.LOADING)
         script = str(Path(__file__).with_name("completion_worker.py"))
-        self._process.start(sys.executable, ["-P", script, str(VENDOR / "jedi"), str(self._folder)])
+        self._process.start(sys.executable, ["-P", script, str(VENDOR / "jedi")])
 
     def stop(self) -> None:
         self._process.finished.disconnect(self._finished)
@@ -64,6 +65,7 @@ class CompletionEngine(QObject):
         """
         self._count += 1
         request = {"id": self._count, "kind": kind, "code": code, "line": line, "column": column}
+        request["folders"] = self.folders
         self._waiting[kind] = (request, callback)
         self._send_next()
 

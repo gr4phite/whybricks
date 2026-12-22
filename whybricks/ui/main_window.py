@@ -46,6 +46,7 @@ from whybricks.ui.editor_tools import make_template
 from whybricks.ui.firmware_dialog import FirmwareDialog, InstallJob, RestoreJob
 from whybricks.ui.installer import Installer
 from whybricks.ui.panels import CameraView, Docs, Explorer, Settings, StatusBar
+from whybricks.ui.projects import ProjectMenu, remember_project
 from whybricks.ui.terminal import Terminal
 from whybricks.ui.theme import ON_ORANGE, icon_pixmap, theme
 from whybricks.ui.tour import Tour, make_steps
@@ -72,10 +73,10 @@ class MainWindow(QWidget):
         self._storage = storage
         self._runner = runner
         self.session = HubSession(runner, self)
-        self.engine = CompletionEngine(storage.folder, self)
+        self.engine = CompletionEngine(self)
         self._tour: Tour | None = None
         self._known_usb: set[usb.UsbHub] | None = None
-        self._offer_install = False
+        self.projects = ProjectMenu(self, settings)
 
         self.setObjectName("window")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -304,6 +305,8 @@ class MainWindow(QWidget):
         self.explorer.delete_wanted.connect(self.delete_file)
         self.explorer.archive_wanted.connect(self.archive_files)
         self.explorer.import_wanted.connect(self.import_files)
+        self.explorer.projects_wanted.connect(self._show_projects)
+        self.projects.chosen.connect(self.open_project)
 
         self.settings_panel.install_wanted.connect(self.install_firmware)
         self.settings_panel.restore_wanted.connect(self.restore_firmware)
@@ -337,7 +340,7 @@ class MainWindow(QWidget):
     def start(self) -> None:
         """Does what takes a while, after the window is visible."""
         self.engine.start()
-        self.editor_panel.restore()
+        self._did_open_project()
         self._usb_timer.start()
         if self._settings.value("tour/showOnStartup", True, bool):
             self._settings.setValue("tour/showOnStartup", False)
@@ -360,6 +363,9 @@ class MainWindow(QWidget):
 
     def _active_changed(self, name: str | None) -> None:
         self.explorer.set_active(name)
+        folder = self._storage.folder
+        folders = [(folder / name).parent, folder] if name else [folder]
+        self.engine.folders = [str(f) for f in dict.fromkeys(folders)]
         self._update()
 
     def _update(self) -> None:
@@ -509,7 +515,39 @@ class MainWindow(QWidget):
         if isinstance(job, RestoreJob):
             self.installer.restore(job)
 
+    # projects
+
+    def _show_projects(self) -> None:
+        b = self.explorer.project_button
+        self.projects.make(self._storage.folder).exec(b.mapToGlobal(b.rect().bottomLeft()))
+
+    def open_project(self, folder: Path) -> None:
+        if folder.resolve() == self._storage.folder or not self.editor_panel.close_project():
+            return
+        try:
+            self._storage.open_folder(folder)
+        except OSError as e:
+            self.show_failure("projects.failed", e)
+        self._did_open_project()
+
+    def _did_open_project(self) -> None:
+        remember_project(self._settings, self._storage.folder)
+        self.setWindowTitle(f"{self._storage.folder.name} – {APP_NAME}")
+        self.editor_panel.restore()
+
     # files
+
+    def _ask_name(self, name: str, title: str, action: str) -> str | None:
+        """Asks for a new name in the same folder."""
+        folder, _, base = name.rpartition("/")
+        prefix = f"{folder}/" if folder else ""
+        siblings = [
+            n.removeprefix(prefix)
+            for n in self._storage.names()
+            if n.startswith(prefix) and "/" not in n.removeprefix(prefix)
+        ]
+        new = NameDialog(self, title, base, siblings, action).exec()
+        return prefix + new if new else None
 
     def create_file(self) -> None:
         result = NewFileDialog(self, self._settings, self._storage.names()).exec()
@@ -526,7 +564,7 @@ class MainWindow(QWidget):
     def rename_file(self, name: str) -> None:
         title = tr("explorer/renameFileDialog.title", fileName=name)
         action = tr("explorer/renameFileDialog.action.rename")
-        new = NameDialog(self, title, name, self._storage.names(), action).exec()
+        new = self._ask_name(name, title, action)
         if new:
             self.editor_panel.save()
             try:
@@ -537,7 +575,7 @@ class MainWindow(QWidget):
     def duplicate_file(self, name: str) -> None:
         title = tr("explorer/duplicateFileDialog.title", fileName=name)
         action = tr("explorer/duplicateFileDialog.action.accept")
-        new = NameDialog(self, title, name, self._storage.names(), action).exec()
+        new = self._ask_name(name, title, action)
         if new:
             self.editor_panel.save()
             try:
@@ -566,7 +604,7 @@ class MainWindow(QWidget):
 
     def export_file(self, name: str) -> None:
         self.editor_panel.save()
-        if path := self._ask_where_to_save(name, "Python Files (*.py)"):
+        if path := self._ask_where_to_save(Path(name).name, "Python Files (*.py)"):
             try:
                 path.write_bytes(self._storage.path(name).read_bytes())
             except OSError as e:
@@ -578,7 +616,7 @@ class MainWindow(QWidget):
             self.show_text(text)
             return
         self.editor_panel.save()
-        name = f"pybricks-backup-{datetime.now():%Y-%m-%d_%H-%M-%S}.zip"
+        name = f"{self._storage.folder.name}-{datetime.now():%Y-%m-%d_%H-%M-%S}.zip"
         if path := self._ask_where_to_save(name, "Zip Files (*.zip)"):
             try:
                 with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as file:

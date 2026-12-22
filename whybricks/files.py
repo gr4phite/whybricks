@@ -1,4 +1,4 @@
-"""The user's programs, stored as normal files in one folder."""
+"""The programs in a project, which is a folder with normal files."""
 
 import hashlib
 import logging
@@ -13,43 +13,81 @@ from whybricks.python.modules import EXTENSION
 logger = logging.getLogger(__name__)
 
 
-def default_folder() -> Path:
+# opening a very large folder by accident should not freeze the app
+MAX_FILES = 2000
+SKIPPED_FOLDERS = {"__pycache__", "node_modules", "site-packages"}
+
+
+def projects_folder() -> Path:
+    """Where new projects go."""
     if folder := os.environ.get("WHYBRICKS_FILES"):
         return Path(folder)
     documents = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
     return Path(documents) / APP_NAME
 
 
+def default_project() -> Path:
+    return projects_folder() / "My programs"
+
+
 class FileStorage(QObject):
+    """Files are named by their path in the project, for example lib/motors.py."""
+
     # files were added, removed or renamed
     list_changed = Signal()
     # another program changed the contents of a file
     changed_externally = Signal(str)
     renamed = Signal(str, str)
+    # this app wrote a file
+    saved = Signal()
 
     def __init__(self, folder: Path, parent: QObject | None = None):
         super().__init__(parent)
-        self.folder = folder
-        folder.mkdir(parents=True, exist_ok=True)
-        self._known: dict[str, str] = {}
-        self._locks: dict[str, QLockFile] = {}
-        self._names = self._scan()
-
         self._watcher = QFileSystemWatcher(self)
-        self._watcher.addPath(str(folder))
         # editors often write files in several steps
         self._timer = QTimer(self, singleShot=True, interval=200)
         self._timer.timeout.connect(self._check)
         self._watcher.directoryChanged.connect(self._timer.start)
         self._watcher.fileChanged.connect(self._timer.start)
+        self._locks: dict[str, QLockFile] = {}
+        self.open_folder(folder)
+
+    def open_folder(self, folder: Path) -> None:
+        """Switches to another project. Close its files first."""
+        folder.mkdir(parents=True, exist_ok=True)
+        if watched := self._watcher.files() + self._watcher.directories():
+            self._watcher.removePaths(watched)
+        self.folder = folder.resolve()
+        self._known: dict[str, str] = {}
+        self._names = self._scan()
+        self.list_changed.emit()
+
+    @property
+    def key(self) -> str:
+        """Identifies the project in the settings."""
+        return _digest(str(self.folder).encode())[:12]
 
     def _scan(self) -> list[str]:
-        try:
-            names = [p.name for p in self.folder.glob(f"*{EXTENSION}") if p.is_file()]
-        except OSError as e:
-            logger.error("could not list files: %s", e)
-            return []
-        return sorted(names, key=str.lower)
+        names: list[str] = []
+        folders = []
+        for root, subfolders, files in os.walk(self.folder):
+            subfolders[:] = [
+                f
+                for f in subfolders
+                if not f.startswith(".")
+                and f not in SKIPPED_FOLDERS
+                and not os.path.exists(os.path.join(root, f, "pyvenv.cfg"))
+            ]
+            folders.append(root)
+            relative = Path(root).relative_to(self.folder)
+            names += [(relative / f).as_posix() for f in files if f.endswith(EXTENSION)]
+            if len(names) > MAX_FILES or len(folders) > MAX_FILES:
+                logger.warning("too many files, only showing some of them")
+                break
+        if new := set(folders) - set(self._watcher.directories()):
+            self._watcher.addPaths(list(new))
+        # files come before folders
+        return sorted(names, key=lambda n: (n.count("/") > 0, n.lower()))
 
     def names(self) -> list[str]:
         return list(self._names)
@@ -59,7 +97,7 @@ class FileStorage(QObject):
 
     def path(self, name: str) -> Path:
         # names come from dialogs that validate them, but also from imports
-        if Path(name).name != name:
+        if Path(name).is_absolute() or ".." in Path(name).parts:
             raise ValueError(f"invalid file name: {name!r}")
         return self.folder / name
 
@@ -83,6 +121,7 @@ class FileStorage(QObject):
         if not file.commit():
             raise OSError(file.errorString())
         self._refresh()
+        self.saved.emit()
 
     def delete(self, name: str) -> None:
         self.path(name).unlink()

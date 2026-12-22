@@ -5,6 +5,7 @@ import re
 import struct
 from collections.abc import Callable
 from enum import Enum, auto
+from pathlib import PurePosixPath
 
 import mpy_cross_v5
 import mpy_cross_v6
@@ -81,9 +82,11 @@ def compile_multi_mpy(
 ) -> bytes:
     """Compiles a program and all user modules that it imports.
 
-    Each module is encoded as its size, zero-terminated name and .mpy data.
+    Modules can be next to the program or in the main folder of the project.
+    Each one is encoded as its size, zero-terminated name and .mpy data.
     """
-    main_name = "__main__" if legacy_main else path.removesuffix(EXTENSION)
+    main_name = "__main__" if legacy_main else PurePosixPath(path).stem
+    folders = dict.fromkeys([PurePosixPath(path).parent, PurePosixPath()])
     files = {main_name: (path, script)}
     checked = {main_name}
     unchecked = [script]
@@ -93,11 +96,13 @@ def compile_multi_mpy(
             if module in checked:
                 continue
             checked.add(module)
-            module_path = module.replace(".", "/") + EXTENSION
-            contents = read_file(module_path)
-            if contents is not None:
-                files[module] = (module_path, contents)
-                unchecked.append(contents)
+            for folder in folders:
+                module_path = str(folder / (module.replace(".", "/") + EXTENSION))
+                contents = read_file(module_path)
+                if contents is not None:
+                    files[module] = (module_path, contents)
+                    unchecked.append(contents)
+                    break
 
     blob = b""
     for module, (module_path, contents) in files.items():

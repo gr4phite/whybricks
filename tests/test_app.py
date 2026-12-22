@@ -15,7 +15,15 @@ from whybricks.hub.firmware import Hub
 from whybricks.hub.runner import AsyncRunner
 from whybricks.hub.session import Link, Runtime
 from whybricks.python.completion import CompletionStatus
-from whybricks.ui.dialogs import HubChooser, NewFileDialog, ReplaceAction, ReplaceDialog
+from whybricks.python.modules import compile_multi_mpy
+from whybricks.ui.dialogs import (
+    HubChooser,
+    NameDialog,
+    NewFileDialog,
+    ReplaceAction,
+    ReplaceDialog,
+    TextDialog,
+)
 from whybricks.ui.firmware_dialog import FirmwareDialog
 from whybricks.ui.main_window import MainWindow
 from whybricks.ui.theme import theme
@@ -28,6 +36,7 @@ CTRL = Qt.KeyboardModifier.ControlModifier
 @pytest.fixture
 def window(app, tmp_path, monkeypatch):
     monkeypatch.setattr("whybricks.hub.usb.find_hubs", lambda: [])
+    monkeypatch.setenv("WHYBRICKS_FILES", str(tmp_path / "projects"))
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     settings.setValue("tour/showOnStartup", False)
     settings.setValue("appearance/darkMode", False)
@@ -270,7 +279,7 @@ def test_files_are_saved_and_restored(window):
     window.editor_panel.close_file("other.py")
     assert window.editor_panel.active is None
 
-    window._settings.setValue("editor/openFiles", '["main.py", "other.py", "gone.py"]')
+    window._settings.setValue(window.editor_panel._open_files_key, '["main.py", "other.py", "gone.py"]')
     window.editor_panel.restore()
     assert window.editor_panel.active == "other.py"
 
@@ -293,3 +302,59 @@ def test_rename_open_file(window):
     QTest.keyClicks(window.editor_panel.editor, "y")
     window.editor_panel.save()
     assert window._storage.names() == ["new.py"]
+
+
+def test_projects(window, tmp_path):
+    first = window._storage.folder
+    window._storage.write("main.py", "")
+    window.editor_panel.open("main.py")
+    QTest.keyClicks(window.editor_panel.editor, "x = 1")
+
+    def create(dialog: TextDialog):
+        for bad in ("", "a/b", ".hidden"):
+            dialog.input.setText(bad)
+            assert not dialog._accept.isEnabled()
+        dialog.input.setText("Crane")
+        QTest.keyClick(dialog.input, Qt.Key.Key_Return)
+
+    in_dialog(window, TextDialog, create)
+    window.projects.create()
+    assert window._storage.folder == tmp_path / "projects" / "Crane"
+    assert window._storage.names() == []
+    assert window.editor_panel.active is None
+    assert window.explorer.project_button.text() == "Crane"
+    # nothing was lost
+    assert (first / "main.py").read_text() == "x = 1"
+
+    window.open_project(first)
+    assert window.editor_panel.active == "main.py"
+    menu = window.projects.make(first)
+    assert [a.text() for a in menu.actions()][:2] == [first.name, "Crane"]
+
+
+def test_files_in_folders(window):
+    folder = window._storage.folder
+    (folder / "robots" / "lib").mkdir(parents=True)
+    (folder / ".git").mkdir()
+    (folder / ".git" / "hook.py").write_text("")
+    (folder / "shared.py").write_text("")
+    (folder / "robots" / "rover.py").write_text("import helper, shared\nfrom lib.arm import x")
+    (folder / "robots" / "helper.py").write_text("")
+    (folder / "robots" / "lib" / "arm.py").write_text("x = 1")
+    names = ["shared.py", "robots/helper.py", "robots/lib/arm.py", "robots/rover.py"]
+    wait_until(lambda: window._storage.names() == names)
+
+    data = compile_multi_mpy("robots/rover.py", window.editor_panel.contents()["robots/rover.py"],
+                             window.editor_panel.contents().get)  # fmt: skip
+    assert all(f"{m}\0".encode() in data for m in ("rover", "helper", "shared", "lib.arm"))
+
+    in_dialog(window, NameDialog, lambda d: d._name.input.setText("wheels") or d._finish() or True)
+    window.rename_file("robots/helper.py")
+    assert "robots/wheels.py" in window._storage.names()
+
+
+def test_deleted_files_are_closed(window):
+    window._storage.write("main.py", "")
+    window.editor_panel.open("main.py")
+    window._storage.path("main.py").unlink()
+    wait_until(lambda: window.editor_panel.active is None)

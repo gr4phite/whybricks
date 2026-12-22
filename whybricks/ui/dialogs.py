@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QStyledItemDelegate,
@@ -113,6 +114,43 @@ class NameDialog(Dialog):
     def _finish(self) -> None:
         if self._name.is_valid:
             self.accept(self._name.file_name)
+
+
+class TextDialog(Dialog):
+    """Asks for a line of text. The check returns what is wrong with it, if anything."""
+
+    def __init__(
+        self, window: QWidget, title: str, name: str, action: str, check: Callable[[str], str],
+        help_text: str = "", placeholder: str = "",
+    ):  # fmt: skip
+        super().__init__(window, title)
+        self._check = check
+        self._help_text = help_text
+        self.body.addWidget(label(name, "heading"))
+        self._help = label(help_text, "help")
+        self.body.addWidget(self._help)
+        self.input = QLineEdit()
+        self.input.setAccessibleName(name)
+        self.input.setPlaceholderText(placeholder)
+        self.input.textChanged.connect(self._validate)
+        self.input.returnPressed.connect(self._finish)
+        self.body.addWidget(self.input)
+        self._accept = button(action, self._finish, "primary")
+        self.add_buttons(self._accept)
+        self._validate("")
+
+    def _validate(self, text: str) -> None:
+        problem = self._check(text.strip())
+        self._accept.setEnabled(not problem)
+        # don't complain before anything was typed
+        self._help.setText(problem if problem and text else self._help_text)
+        self._help.setVisible(bool(self._help.text()))
+        self.refresh()
+
+    def _finish(self) -> None:
+        text = self.input.text().strip()
+        if not self._check(text):
+            self.accept(text)
 
 
 class DeleteDialog(Dialog):

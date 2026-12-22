@@ -21,6 +21,7 @@ from whybricks.python.completion import CompletionEngine, CompletionStatus
 from whybricks.ui.theme import GREEN, ON_ORANGE, RED, icon_pixmap, paint_icon, theme
 from whybricks.ui.widgets import (
     Divider,
+    DropButton,
     IconButton,
     MenuButton,
     Popover,
@@ -98,7 +99,7 @@ class FileItem(QWidget):
         paint_icon(painter, "document", QRectF(5, 7, 16, 16), color)
         painter.setPen(QColor(c.active if active else c.text))
         width = self.width() - 29 - (120 if self._buttons[0].isVisible() else 0)
-        text = self.fontMetrics().elidedText(self.name, Qt.TextElideMode.ElideRight, width - 4)
+        text = self.fontMetrics().elidedText(self.name, Qt.TextElideMode.ElideMiddle, width - 4)
         painter.drawText(QRectF(29, 0, width, 30), Qt.AlignmentFlag.AlignVCenter, text)
         if self.hasFocus():
             painter.setPen(QColor(c.active))
@@ -153,6 +154,7 @@ class Explorer(QWidget):
     archive_wanted = Signal()
     import_wanted = Signal(list)
     create_wanted = Signal()
+    projects_wanted = Signal()
 
     def __init__(self, storage: FileStorage):
         super().__init__()
@@ -170,7 +172,8 @@ class Explorer(QWidget):
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
-        row.addStretch()
+        self.project_button = DropButton("folder-close", tr("projects.menu"), self.projects_wanted.emit)
+        row.addWidget(self.project_button, 1)
         self.archive_button = IconButton(
             "archive", tr("explorer.header.toolbar.exportAll"), self.archive_wanted.emit
         )
@@ -196,6 +199,7 @@ class Explorer(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
+        self.project_button.setText(self.storage.folder.name)
         focused = next((i.name for i in self._items if i.hasFocus()), None)
         clear_layout(self._list)
         self._items = [FileItem(self, name) for name in self.storage.names()]
@@ -234,7 +238,7 @@ class Explorer(QWidget):
 
     def _dropped_files(self, event) -> list[str]:
         files = [u.toLocalFile() for u in event.mimeData().urls()]
-        inside = str(self.storage.folder)
+        inside = f"{self.storage.folder}/"
         return [f for f in files if f.lower().endswith((".py", ".zip")) and not f.startswith(inside)]
 
     def dragEnterEvent(self, event) -> None:

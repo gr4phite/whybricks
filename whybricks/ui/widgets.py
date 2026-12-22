@@ -316,6 +316,49 @@ class MenuButton(QAbstractButton):
             paint_icon(painter, "share", QRectF(x, 5, 12, 12), c.icon)
 
 
+class DropButton(QAbstractButton):
+    """Shows the current choice and opens a menu to make another one."""
+
+    def __init__(self, icon_name: str, tooltip: str, on_click: Callable[[], None]):
+        super().__init__()
+        self._icon_name = icon_name
+        self.setToolTip(tooltip)
+        self.setAccessibleName(tooltip)
+        self.setFixedHeight(30)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clicked.connect(lambda: on_click())
+
+    def sizeHint(self) -> QSize:
+        return QSize(60, 30)
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
+            self.update()
+        return super().event(event)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        c = theme.colors
+        if self.underMouse() or self.isDown():
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(c.pressed if self.isDown() else c.hover))
+            painter.drawRoundedRect(self.rect(), 2, 2)
+        if self.hasFocus():
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(c.active), 1.5))
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 2, 2)
+        paint_icon(painter, self._icon_name, QRectF(5, 7, 16, 16), c.icon)
+        width = self.width() - 29 - 18
+        text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, width)
+        painter.setPen(QColor(c.text))
+        painter.drawText(QRectF(29, 0, width, 30), Qt.AlignmentFlag.AlignVCenter, text)
+        end = 29 + self.fontMetrics().horizontalAdvance(text)
+        paint_icon(painter, "caret-down", QRectF(end + 2, 7, 16, 16), c.icon)
+
+
 class Divider(QFrame):
     def __init__(self) -> None:
         super().__init__()
