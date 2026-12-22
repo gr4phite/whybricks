@@ -1,0 +1,830 @@
+"""The main window. Connects the user interface to the hub and the files."""
+
+import io
+import logging
+import sys
+import traceback
+import zipfile
+from datetime import datetime
+from pathlib import Path
+
+from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtGui import QIcon, QKeySequence, QShortcut
+from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
+
+from whybricks import desktop
+from whybricks.constants import APP_NAME, URL_BLUETOOTH_HELP
+from whybricks.files import FileStorage
+from whybricks.hub import ble, flash_ble, usb
+from whybricks.hub import protocol as pb
+from whybricks.hub.runner import AsyncRunner
+from whybricks.hub.session import HubSession, Link, Runtime, Transport
+from whybricks.i18n import percent, tr
+from whybricks.python.completion import CompletionEngine
+from whybricks.python.modules import (
+    EXTENSION,
+    CompileError,
+    FileNameValidation,
+    compile_mpy,
+    validate_file_name,
+)
+from whybricks.ui.dialogs import (
+    AboutDialog,
+    DeleteDialog,
+    HubChooser,
+    LinuxDialog,
+    NameDialog,
+    NewFileDialog,
+    ReplaceAction,
+    ReplaceDialog,
+    SponsorDialog,
+    UsbChooser,
+    needs_usb_rules,
+)
+from whybricks.ui.editor_panel import EditorPanel
+from whybricks.ui.editor_tools import make_template
+from whybricks.ui.firmware_dialog import FirmwareDialog, InstallJob, RestoreJob
+from whybricks.ui.installer import Installer
+from whybricks.ui.panels import CameraView, Docs, Explorer, Settings, StatusBar
+from whybricks.ui.terminal import Terminal
+from whybricks.ui.theme import icon_pixmap, theme
+from whybricks.ui.tour import Tour, make_steps
+from whybricks.ui.widgets import (
+    Dialog,
+    FloatingButton,
+    Splitter,
+    Toast,
+    Toaster,
+    ToolbarButton,
+    ToolbarGroup,
+    open_url,
+)
+
+logger = logging.getLogger(__name__)
+
+USB_POLL_INTERVAL = 2000
+
+
+class MainWindow(QWidget):
+    def __init__(self, settings: QSettings, storage: FileStorage, runner: AsyncRunner):
+        super().__init__()
+        self._settings = settings
+        self._storage = storage
+        self._runner = runner
+        self.session = HubSession(runner, self)
+        self.engine = CompletionEngine(storage.folder, self)
+        self._tour: Tour | None = None
+        self._known_usb: set[usb.UsbHub] | None = None
+        self._offer_install = False
+
+        self.setObjectName("window")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.setWindowTitle(APP_NAME)
+        self.setMinimumSize(640, 480)
+
+        self._build()
+        self.toaster = Toaster(self)
+        self.installer = Installer(self.session, self.toaster, self)
+        self._connect()
+        self._update()
+
+        geometry = settings.value("window/geometry")
+        if not (geometry and self.restoreGeometry(geometry)):
+            self.resize(1280, 800)
+
+    # layout
+
+    def _build(self) -> None:
+        self.explorer_button = ToolbarButton("document", tr("toolbar/buttons/explorer.label"))
+        self.settings_button = ToolbarButton("cog", tr("toolbar/buttons/settings.label"))
+        self.usb_button = ToolbarButton("usb-disconnected", tr("toolbar/buttons/usb.label"))
+        self.bluetooth_button = ToolbarButton("bluetooth-disconnected", tr("toolbar/buttons/bluetooth.label"))
+        self.run_button = ToolbarButton("run", tr("toolbar/buttons/run.label"))
+        self.stop_button = ToolbarButton("stop", tr("toolbar/buttons/stop.label"))
+        self.repl_button = ToolbarButton("repl", tr("toolbar/buttons/repl.label"))
+        self.sponsor_button = ToolbarButton("sponsor", tr("toolbar/buttons/sponsor.label"))
+        self.sponsor_button.setToolTip(tr("toolbar/buttons/sponsor.tooltip.action"))
+
+        toolbar = QHBoxLayout()
+        toolbar.setContentsMargins(15, 10, 15, 10)
+        toolbar.setSpacing(20)
+        toolbar.addWidget(ToolbarGroup(self.explorer_button, self.settings_button))
+        toolbar.addWidget(ToolbarGroup(self.usb_button, self.bluetooth_button))
+        toolbar.addWidget(ToolbarGroup(self.run_button, self.stop_button, self.repl_button))
+        toolbar.addStretch()
+        toolbar.addWidget(ToolbarGroup(self.sponsor_button))
+
+        self.explorer = Explorer(self._storage)
+        self.settings_panel = Settings(desktop.can_install())
+        self._sidebar = QStackedWidget()
+        self._sidebar.setObjectName("sidebar")
+        self._sidebar.setFixedWidth(250)
+        self._sidebar.addWidget(self.explorer)
+        self._sidebar.addWidget(self.settings_panel)
+
+        self.editor_panel = EditorPanel(self._storage, self.engine, self._settings, self)
+        self.camera = CameraView(self._settings)
+        self.camera.hide()
+        self.terminal = Terminal()
+        self.docs = Docs()
+        self.docs.hide()
+
+        # editor | camera
+        self._upper = Splitter(Qt.Orientation.Horizontal)
+        self._upper.addWidget(self.editor_panel)
+        self._upper.addWidget(self.camera)
+        # above the terminal
+        self._above = QWidget()
+        above = QVBoxLayout(self._above)
+        above.setContentsMargins(0, 0, 0, 0)
+        above.addWidget(self._upper)
+        self._middle = Splitter(Qt.Orientation.Vertical)
+        self._middle.addWidget(self._above)
+        self._middle.addWidget(self.terminal)
+        # next to the docs
+        left = QWidget()
+        body = QHBoxLayout()
+        body.setSpacing(0)
+        body.addWidget(self._sidebar)
+        body.addWidget(self._middle, 1)
+        column = QVBoxLayout(left)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addLayout(toolbar)
+        column.addLayout(body, 1)
+        self._outer = Splitter(Qt.Orientation.Horizontal)
+        self._outer.addWidget(left)
+        self._outer.addWidget(self.docs)
+        for splitter in (self._upper, self._middle, self._outer):
+            splitter.setStretchFactor(0, 1)
+            splitter.setStretchFactor(1, 0)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._outer, 1)
+        self.status_bar = StatusBar(self.session, self.engine)
+        layout.addWidget(self.status_bar)
+
+        self._docs_button = FloatingButton("manual", self._above)
+        self._terminal_button = FloatingButton("console", self._above)
+        self._camera_button = FloatingButton("mobile-phone", self._above)
+        self._floating = (self._docs_button, self._terminal_button, self._camera_button)
+        self._above.installEventFilter(self)
+
+        for splitter, name, default in (
+            (self._upper, "camera", 30),
+            (self._middle, "terminal", 20),
+            (self._outer, "docs", 30),
+        ):
+            splitter.splitterMoved.connect(lambda *_, s=splitter, n=name: self._save_split(s, n))
+            splitter.share = float(self._settings.value(f"split/{name}", default))
+        panel = self._settings.value("window/sidebar", "settings_panel")
+        if panel in ("explorer", "settings_panel"):
+            self.show_sidebar(panel)
+        else:
+            self._sidebar.hide()
+        self.terminal.setVisible(self._settings.value("window/terminal", True, bool))
+
+    def _save_split(self, splitter: Splitter, name: str) -> None:
+        sizes = splitter.sizes()
+        if sum(sizes) and sizes[1]:
+            splitter.share = 100 * sizes[1] / sum(sizes)
+            self._settings.setValue(f"split/{name}", splitter.share)
+
+    def _apply_splits(self) -> None:
+        for splitter in (self._outer, self._middle, self._upper):
+            total = (
+                splitter.width() if splitter.orientation() == Qt.Orientation.Horizontal else splitter.height()
+            )
+            second = int(total * splitter.share / 100)
+            splitter.setSizes([total - second, second])
+
+    def _place_floating(self) -> None:
+        x = self._above.width() - 10 - 40 * 3 - 5 * 2
+        if self._docs_button.isVisible() and not self.camera.isVisible():
+            bar = self.editor_panel.editor.verticalScrollBar()
+            if self.editor_panel.active and bar.isVisible():
+                x -= 8
+        for b in self._floating:
+            b.move(x, self._above.height() - 50)
+            b.raise_()
+            x += 45
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self._above and event.type() in (event.Type.Resize, event.Type.LayoutRequest):
+            QTimer.singleShot(0, self._place_floating)
+        return False
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        # otherwise the first button looks like it is selected
+        self.setFocus()
+        QTimer.singleShot(0, self._apply_splits)
+
+    def show_sidebar(self, panel: str) -> None:
+        self._sidebar.setCurrentWidget(getattr(self, panel))
+        self._sidebar.show()
+        self._settings.setValue("window/sidebar", panel)
+        self._update_views()
+
+    def _toggle_sidebar(self, panel: str) -> None:
+        if self._sidebar.isVisible() and self._sidebar.currentWidget() is getattr(self, panel):
+            self._sidebar.hide()
+            self._settings.setValue("window/sidebar", "")
+            self._update_views()
+        else:
+            self.show_sidebar(panel)
+
+    def _toggle_view(self, view: QWidget, splitter: Splitter) -> None:
+        view.setVisible(view.isHidden())
+        self._apply_splits()
+        if view is self.terminal:
+            self._settings.setValue("window/terminal", not view.isHidden())
+        self._update_views()
+        QTimer.singleShot(0, self._place_floating)
+
+    def _update_views(self) -> None:
+        for b, panel, name in (
+            (self.explorer_button, "explorer", "explorer"),
+            (self.settings_button, "settings_panel", "settings"),
+        ):
+            shown = not self._sidebar.isHidden() and self._sidebar.currentWidget() is getattr(self, panel)
+            b.setToolTip(tr(f"toolbar/buttons/{name}.tooltip.{'hide' if shown else 'show'}"))
+        if hasattr(self, "_floating"):
+            for b, view, name in (
+                (self._docs_button, self.docs, "docs"),
+                (self._terminal_button, self.terminal, "terminal"),
+                (self._camera_button, self.camera, "camera"),
+            ):
+                shown = not view.isHidden()
+                text = tr(f"app.{name}.{'hide' if shown else 'show'}")
+                # the terminal is normally there, so it does not stand out
+                b.setChecked(shown and view is not self.terminal)
+                b.setToolTip(text)
+                b.setAccessibleName(text)
+
+    # behavior
+
+    def _connect(self) -> None:
+        self.explorer_button.clicked.connect(lambda: self._toggle_sidebar("explorer"))
+        self.settings_button.clicked.connect(lambda: self._toggle_sidebar("settings_panel"))
+        self.bluetooth_button.clicked.connect(self._toggle_bluetooth)
+        self.usb_button.clicked.connect(self._toggle_usb)
+        self.run_button.clicked.connect(self.run_program)
+        self.stop_button.clicked.connect(self.session.stop_program)
+        self.repl_button.clicked.connect(self.session.start_repl)
+        self.sponsor_button.clicked.connect(lambda: SponsorDialog(self).popup())
+        self._docs_button.clicked.connect(lambda: self._toggle_view(self.docs, self._outer))
+        self._terminal_button.clicked.connect(lambda: self._toggle_view(self.terminal, self._middle))
+        self._camera_button.clicked.connect(lambda: self._toggle_view(self.camera, self._upper))
+
+        for key, action in (
+            ("F5", self.run_program),
+            ("F6", self.session.stop_program),
+            ("Ctrl++", lambda: theme.set_zoom(theme.zoom + 1)),
+            ("Ctrl+=", lambda: theme.set_zoom(theme.zoom + 1)),
+            ("Ctrl+-", lambda: theme.set_zoom(theme.zoom - 1)),
+            ("Ctrl+0", lambda: theme.set_zoom(0)),
+            ("Ctrl+N", self.create_file),
+            (
+                "Ctrl+W",
+                lambda: self.editor_panel.active and self.editor_panel.close_file(self.editor_panel.active),
+            ),
+            ("Ctrl+O", lambda: self.import_files([])),
+        ):
+            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut.activated.connect(lambda action=action: self._run_shortcut(action))
+
+        self.explorer.open_wanted.connect(self.editor_panel.open)
+        self.explorer.create_wanted.connect(self.create_file)
+        self.explorer.rename_wanted.connect(self.rename_file)
+        self.explorer.duplicate_wanted.connect(self.duplicate_file)
+        self.explorer.export_wanted.connect(self.export_file)
+        self.explorer.delete_wanted.connect(self.delete_file)
+        self.explorer.archive_wanted.connect(self.archive_files)
+        self.explorer.import_wanted.connect(self.import_files)
+
+        self.settings_panel.install_wanted.connect(self.install_firmware)
+        self.settings_panel.restore_wanted.connect(self.restore_firmware)
+        self.settings_panel.tour_wanted.connect(self.start_tour)
+        self.settings_panel.about_wanted.connect(lambda: AboutDialog(self).popup())
+        self.settings_panel.desktop_wanted.connect(self._install_desktop)
+
+        self.editor_panel.active_changed.connect(self._active_changed)
+        self.editor_panel.failed.connect(self.show_failure)
+        self.editor_panel.file_in_use.connect(
+            lambda name: self.show_text(
+                tr("explorer/alerts.fileInUse.message", fileName=name, appName=APP_NAME), "danger"
+            )
+        )
+        self.editor_panel.changed_externally.connect(self._show_external_change)
+        self.editor_panel.editor.check_wanted.connect(self.check_syntax)
+
+        self.terminal.typed.connect(self._send_input)
+        self.session.output.connect(self.terminal.write)
+        self.session.repl_started.connect(self._focus_terminal)
+        self.session.changed.connect(self._update)
+        self.session.alert.connect(self.show_alert)
+        self.installer.changed.connect(self._update)
+        self.installer.failed.connect(self.show_error)
+        self.installer.rules_wanted.connect(lambda: LinuxDialog(self).popup())
+        theme.changed.connect(self._repaint)
+
+        self._usb_timer = QTimer(self, interval=USB_POLL_INTERVAL)
+        self._usb_timer.timeout.connect(self._look_for_usb)
+
+    def start(self) -> None:
+        """Does what takes a while, after the window is visible."""
+        self.engine.start()
+        self.editor_panel.restore()
+        self._usb_timer.start()
+        if self._settings.value("tour/showOnStartup", True, bool):
+            self._settings.setValue("tour/showOnStartup", False)
+            QTimer.singleShot(300, self.start_tour)
+
+    def start_tour(self) -> None:
+        self._tour = Tour(self, make_steps(self))
+
+    def _repaint(self) -> None:
+        for widget in self.findChildren(QWidget):
+            widget.update()
+
+    @property
+    def _is_blocked(self) -> bool:
+        return any(d.isVisible() for d in self.findChildren(Dialog))
+
+    def _run_shortcut(self, action) -> None:
+        if not self._is_blocked:
+            action()
+
+    def _active_changed(self, name: str | None) -> None:
+        self.explorer.set_active(name)
+        self._update()
+
+    def _update(self) -> None:
+        session = self.session
+        idle = session.link == Link.DISCONNECTED and not self.installer.busy
+        busy = session.link in (Link.CONNECTING, Link.DISCONNECTING)
+        for b, transport, name, other in (
+            (self.bluetooth_button, Transport.BLUETOOTH, "bluetooth", "usbConnected"),
+            (self.usb_button, Transport.USB, "usb", "bluetoothConnected"),
+        ):
+            mine = session.transport == transport
+            tooltip = "connect" if session.link == Link.DISCONNECTED else "disconnect" if mine else other
+            b.set_state(
+                icon_name=f"{name}-{'connected' if mine and session.link == Link.CONNECTED else 'disconnected'}",
+                enabled=idle or mine and session.link == Link.CONNECTED,
+                tooltip=tr(f"toolbar/buttons/{name}.tooltip.{tooltip}"),
+                busy=mine and busy,
+            )
+
+        run = "toolbar/buttons/run.tooltip."
+        self.run_button.set_state(
+            enabled=session.can_run and self.editor_panel.active is not None,
+            tooltip=tr(run + "progress", percent=percent(session.progress))
+            if session.progress
+            else tr(run + "action", key="F5"),
+            busy=session.runtime == Runtime.LOADING,
+            progress=session.progress,
+        )
+        self.stop_button.set_state(
+            enabled=session.runtime == Runtime.RUNNING,
+            tooltip=tr("toolbar/buttons/stop.tooltip", key="F6"),
+            busy=session.runtime == Runtime.STOPPING,
+        )
+        self.repl_button.set_state(
+            enabled=session.can_start_repl,
+            tooltip=tr("toolbar/buttons/repl.tooltip"),
+            busy=session.runtime == Runtime.STARTING_REPL,
+        )
+        self._update_views()
+
+    # hub
+
+    def _toggle_bluetooth(self) -> None:
+        if self.session.link == Link.CONNECTED:
+            self.session.disconnect_hub()
+        elif self.session.link == Link.DISCONNECTED:
+            preferred = self._settings.value("bluetooth/lastHub", "")
+            chooser = HubChooser(self, self.session, pb.PYBRICKS_SERVICE, preferred)
+            hub = chooser.exec()
+            if hub:
+                self._settings.setValue("bluetooth/lastHub", hub.address)
+                self.session.connect_bluetooth(hub)
+            elif chooser.error:
+                self._show_bluetooth_error(chooser.error)
+            elif not chooser.saw_hubs:
+                self.show_alert("no_hub", {})
+
+    def _show_bluetooth_error(self, error: Exception) -> None:
+        if isinstance(error, ble.BluetoothUnavailableError):
+            self.show_alert("bluetooth_off" if error.powered_off else "no_bluetooth", {})
+        else:
+            self.show_error(error)
+
+    def _turn_on_bluetooth(self) -> None:
+        def done(future) -> None:
+            if future.exception():
+                self.session._ui(lambda: self.show_error(future.exception()))
+            else:
+                # the adapter needs a moment until it can scan
+                self.session._ui(lambda: QTimer.singleShot(700, self._toggle_bluetooth))
+
+        self._runner.submit(ble.turn_on_bluetooth()).add_done_callback(done)
+
+    def _toggle_usb(self) -> None:
+        if self.session.link == Link.CONNECTED:
+            self.session.disconnect_hub()
+            return
+        hubs = usb.find_hubs()
+        if len(hubs) > 1:
+            hub = UsbChooser(self, hubs).exec()
+        else:
+            hub = hubs[0] if hubs else None
+        if hub:
+            self.session.connect_usb(hub)
+        elif not hubs:
+            self.show_alert("no_usb_hub", {})
+
+    def _look_for_usb(self) -> None:
+        """Connects by itself when a hub is plugged in."""
+        hubs = set(usb.find_hubs())
+        new = hubs - (self._known_usb or set())
+        self._known_usb = hubs
+        if (
+            len(new) == 1
+            and self.session.link == Link.DISCONNECTED
+            and not self.installer.busy
+            and not self._is_blocked
+        ):
+            self.session.connect_usb(new.pop(), quiet=True)
+
+    def run_program(self) -> None:
+        name = self.editor_panel.active
+        if not name or not self.session.can_run:
+            return
+        self.toaster.dismiss("mpy.error")
+        self.editor_panel.save()
+        self.session.run_program(name, self.editor_panel.text, self.editor_panel.contents())
+
+    def _send_input(self, text: str) -> None:
+        if not self.session.send_input(text):
+            self.terminal.ring()
+
+    def _focus_terminal(self) -> None:
+        if self.terminal.isHidden():
+            self._toggle_view(self.terminal, self._middle)
+        self.terminal.setFocus()
+
+    def check_syntax(self) -> None:
+        if not self.editor_panel.active:
+            return
+        try:
+            compile_mpy(self.editor_panel.active, self.editor_panel.text)
+            self.toaster.dismiss("mpy.error")
+        except CompileError as e:
+            self.show_alert("compile_error", {"error": e})
+
+    # firmware
+
+    def install_firmware(self) -> None:
+        job = FirmwareDialog(self, self._settings, busy=self.installer.busy).exec()
+        if not isinstance(job, InstallJob):
+            return
+        if job.hub.has_usb:
+            self.installer.install(job)
+            return
+        if self.session.link == Link.CONNECTED:
+            self.session.disconnect_hub()
+        chooser = HubChooser(self, self.session, flash_ble.BOOTLOADER_SERVICE)
+        bootloader = chooser.exec()
+        if bootloader:
+            self.installer.install(job, bootloader)
+        elif chooser.error:
+            self._show_bluetooth_error(chooser.error)
+
+    def restore_firmware(self) -> None:
+        job = FirmwareDialog(self, self._settings, restore=True, busy=self.installer.busy).exec()
+        if isinstance(job, RestoreJob):
+            self.installer.restore(job)
+
+    # files
+
+    def create_file(self) -> None:
+        result = NewFileDialog(self, self._settings, self._storage.names()).exec()
+        if not result:
+            return
+        name, hub = result
+        try:
+            self._storage.write(name, make_template(hub.value) if hub else "")
+        except OSError as e:
+            self.show_failure("notifications.explorer.failedToCreate", e)
+            return
+        self.editor_panel.open(name)
+
+    def rename_file(self, name: str) -> None:
+        title = tr("explorer/renameFileDialog.title", fileName=name)
+        action = tr("explorer/renameFileDialog.action.rename")
+        new = NameDialog(self, title, name, self._storage.names(), action).exec()
+        if new:
+            self.editor_panel.save()
+            try:
+                self._storage.rename(name, new)
+            except OSError as e:
+                self.show_error(e)
+
+    def duplicate_file(self, name: str) -> None:
+        title = tr("explorer/duplicateFileDialog.title", fileName=name)
+        action = tr("explorer/duplicateFileDialog.action.accept")
+        new = NameDialog(self, title, name, self._storage.names(), action).exec()
+        if new:
+            self.editor_panel.save()
+            try:
+                self._storage.copy(name, new)
+            except (OSError, UnicodeDecodeError) as e:
+                self.show_failure("notifications.explorer.failedToDuplicate", e)
+                return
+            self.editor_panel.open(new)
+
+    def delete_file(self, name: str) -> None:
+        if not DeleteDialog(self, name).exec():
+            return
+        self.editor_panel.close_file(name, save=False)
+        try:
+            self._storage.delete(name)
+        except OSError as e:
+            self.show_failure("notifications.explorer.failedToDelete", e)
+
+    def _ask_where_to_save(self, name: str, file_type: str) -> Path | None:
+        folder = self._settings.value("files/exportFolder", str(Path.home()))
+        path, _ = QFileDialog.getSaveFileName(self, "", str(Path(folder) / name), file_type)
+        if not path:
+            return None
+        self._settings.setValue("files/exportFolder", str(Path(path).parent))
+        return Path(path)
+
+    def export_file(self, name: str) -> None:
+        self.editor_panel.save()
+        if path := self._ask_where_to_save(name, "Python Files (*.py)"):
+            try:
+                path.write_bytes(self._storage.path(name).read_bytes())
+            except OSError as e:
+                self.show_failure("notifications.explorer.failedToExport", e)
+
+    def archive_files(self) -> None:
+        if not self._storage.names():
+            text = tr("explorer/alerts.noFilesToBackup.message", icon="<b>+</b>")
+            self.show_text(text)
+            return
+        self.editor_panel.save()
+        name = f"pybricks-backup-{datetime.now():%Y-%m-%d_%H-%M-%S}.zip"
+        if path := self._ask_where_to_save(name, "Zip Files (*.zip)"):
+            try:
+                with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as file:
+                    for name in self._storage.names():
+                        file.write(self._storage.path(name), name)
+            except OSError as e:
+                self.show_failure("notifications.explorer.failedToArchive", e)
+
+    def import_files(self, paths: list[str]) -> None:
+        if not paths:
+            folder = self._settings.value("files/importFolder", str(Path.home()))
+            file_types = "Python and ZIP Files (*.py *.zip);;Python Files (*.py);;ZIP Files (*.zip)"
+            paths, _ = QFileDialog.getOpenFileNames(self, "", folder, file_types)
+            if not paths:
+                return
+            self._settings.setValue("files/importFolder", str(Path(paths[0]).parent))
+        remembered: list[ReplaceAction] = []
+        for path in map(Path, paths):
+            try:
+                if path.suffix.lower() == ".zip":
+                    self._import_zip(path.read_bytes(), remembered)
+                else:
+                    self._import_file(path.name, path.read_bytes(), remembered)
+            except (OSError, ValueError, zipfile.BadZipFile) as e:
+                self.show_failure("notifications.explorer.failedToImportFiles", e)
+
+    def _import_zip(self, data: bytes, remembered: list[ReplaceAction]) -> None:
+        with zipfile.ZipFile(io.BytesIO(data)) as file:
+            entries = [i for i in file.infolist() if i.filename.endswith(EXTENSION) and not i.is_dir()]
+            if not entries:
+                text = tr("explorer/alerts.noPyFiles.message", py="<code>.py</code>", zip="<code>.zip</code>")
+                self.show_text(text)
+            for entry in entries:
+                if entry.file_size > 10_000_000:
+                    raise ValueError(f"{entry.filename} is too big")
+                # folders are not supported
+                self._import_file(Path(entry.filename).name, file.read(entry), remembered)
+
+    def _import_file(self, name: str, data: bytes, remembered: list[ReplaceAction]) -> None:
+        text = data.decode("utf-8-sig")
+        name = Path(name).stem + EXTENSION
+        result = validate_file_name(Path(name).stem, self._storage.names())
+        replace = False
+        if result == FileNameValidation.ALREADY_EXISTS:
+            if remembered:
+                action = remembered[0]
+            else:
+                answer = ReplaceDialog(self, name).exec()
+                if not answer:
+                    return
+                action, remember = answer
+                if remember:
+                    remembered.append(action)
+            if action == ReplaceAction.SKIP:
+                return
+            replace = action == ReplaceAction.REPLACE
+
+        if result != FileNameValidation.OK and not replace:
+            new = NameDialog(
+                self,
+                tr("explorer/renameImportDialog.title"),
+                name,
+                self._storage.names(),
+                tr("explorer/renameImportDialog.action.rename"),
+                message=tr("explorer/renameImportDialog.message", fileName=name),
+                skip=tr("explorer/renameImportDialog.action.skip"),
+            ).exec()
+            if not new:
+                return
+            name = new
+
+        if self.editor_panel.is_open(name):
+            # keep the undo history
+            self.editor_panel.replace_text(name, text)
+        else:
+            self._storage.write(name, text)
+
+    def _install_desktop(self) -> None:
+        try:
+            desktop.install()
+        except OSError as e:
+            self.show_error(e)
+            return
+        self.settings_panel.hide_desktop_button()
+        self.show_text(tr("settings.app.installed", appName=APP_NAME))
+
+    # messages
+
+    def show_text(self, text: str, intent: str = "primary", key: str = "") -> None:
+        toast = Toast(self.toaster, intent)
+        toast.add_text(text)
+        self.toaster.show_toast(toast, key)
+
+    def show_failure(self, key: str, error: Exception) -> None:
+        logger.error("%s", tr(key), exc_info=error)
+        self.show_text(f"{tr(key)}<br>{str(error).replace('<', '&lt;')}", "danger")
+
+    def show_error(self, error: Exception) -> None:
+        logger.error("unexpected error", exc_info=error)
+        details = "".join(traceback.format_exception(error))
+        toast = Toast(self.toaster, "danger")
+        toast.add_text(
+            tr("alerts.message", copyErrorMessage=f"<b>{tr('alerts.copyErrorMessage')}</b>"),
+            (str(error) or type(error).__name__).replace("<", "&lt;"),
+        )
+        copy = lambda: QApplication.clipboard().setText(f"```\n{details}```")  # noqa: E731
+        toast.add_buttons(("duplicate", tr("alerts.copyErrorMessage"), copy, False))
+        self.toaster.show_toast(toast, "unexpected_error", 0)
+
+    def _show_external_change(self, name: str) -> None:
+        toast = Toast(self.toaster, "warning")
+        toast.add_text(tr("editor.externalChange.message", fileName=name))
+        toast.add_buttons(
+            ("refresh", tr("editor.externalChange.reload"), lambda: self.editor_panel.reload(name), True),
+            ("document", tr("editor.externalChange.keep"), self.editor_panel.save, True),
+        )
+        self.toaster.show_toast(toast, f"changed.{name}", 0)
+
+    def show_alert(self, name: str, values: dict) -> None:
+        """Shows one of the messages that the session can send."""
+        if name == "unexpected_error":
+            self.show_error(values["error"])
+            return
+
+        ble_ = "ble/alerts."
+        usb_ = "usb/alerts."
+        connection_help = (
+            "help",
+            tr(ble_ + "noHub.troubleshootButton"),
+            lambda: open_url(URL_BLUETOOTH_HELP),
+            False,
+        )
+
+        def install(key: str) -> tuple:
+            return ("download", tr(key), self.install_firmware, True)
+
+        rules = ("help", tr("linuxUdevRulesDialog.setupButton"), lambda: LinuxDialog(self).popup(), True)
+        intent, timeout, texts, buttons = "danger", 0, [], []
+        match name:
+            case "no_bluetooth":
+                texts = [tr(ble_ + f"bluetoothNotAvailable.{k}") for k in ("message", "suggestion")]
+            case "bluetooth_off":
+                texts = [tr(ble_ + "bluetoothOff.message")]
+                if sys.platform == "linux":
+                    buttons = [("", tr(ble_ + "bluetoothOff.button"), self._turn_on_bluetooth, True)]
+            case "no_hub":
+                intent, timeout = "primary", 15000
+                texts = [tr(ble_ + "noHub.message"), tr(ble_ + "noHub.suggestion")]
+                buttons = [install(ble_ + "noHub.flashFirmwareButton"), connection_help]
+            case "connect_failed":
+                texts = [tr(ble_ + "connectFailed.message"), tr(ble_ + "connectFailed.suggestion")]
+                buttons = [
+                    ("refresh", tr(ble_ + "connectionLost.button"), self.session.reconnect_bluetooth, True)
+                ]
+                buttons.append(connection_help)
+            case "connection_lost":
+                intent = "warning"
+                texts = [tr(ble_ + "connectionLost.message", hubName=f"<b>{values['hub']}</b>")]
+                buttons = [
+                    ("refresh", tr(ble_ + "connectionLost.button"), self.session.reconnect_bluetooth, True)
+                ]
+            case "missing_service":
+                texts = [
+                    tr(ble_ + "missingService.message", serviceName=values["service"]),
+                    tr(ble_ + "missingService.suggestion1"),
+                    tr(ble_ + "missingService.suggestion2", hubName=values["hub"]),
+                ]
+            case "disconnected":
+                texts, timeout = [tr(ble_ + "disconnected.message")], 5000
+            case "old_firmware":
+                intent = "primary"
+                texts = [tr(ble_ + "oldFirmware.message")]
+                buttons = [install(ble_ + "oldFirmware.flashFirmware.label")]
+            case "new_profile":
+                intent, timeout = "warning", 15000
+                versions = {
+                    "hubVersion": f"v{values['version']}",
+                    "app": APP_NAME,
+                    "appVersion": f"v{'.'.join(map(str, pb.SUPPORTED_PROFILE))}",
+                }
+                texts = [
+                    tr(ble_ + "newPybricksProfile.message", app=APP_NAME),
+                    tr(ble_ + "newPybricksProfile.versions", **versions),
+                    tr(ble_ + "newPybricksProfile.suggestion", app=APP_NAME),
+                ]
+            case "program_size":
+                sizes = {k: f"{v:,}" for k, v in values.items()}
+                texts = [
+                    tr("hub/alerts.userProgramSize.message", **sizes),
+                    tr("hub/alerts.userProgramSize.suggestion"),
+                ]
+            case "compile_error":
+                self._show_compile_error(values["error"])
+                return
+            case "no_usb_hub":
+                intent, texts, timeout = "primary", [tr(usb_ + "noHub.message")], 15000
+                buttons = [install(ble_ + "noHub.flashFirmwareButton")]
+                if needs_usb_rules():
+                    buttons.append(rules)
+            case "usb_access_denied":
+                texts, buttons = [tr(usb_ + "accessDenied.message")], [rules]
+            case "usb_in_use":
+                texts = [tr(usb_ + "alreadyInUse.message")]
+            case "usb_not_pybricks":
+                intent, texts = "primary", [tr(usb_ + "notPybricks.message")]
+                buttons = [install(usb_ + "notPybricks.button")]
+
+        # these no longer matter as soon as there is a new attempt
+        key = (
+            "connection" if name in ("connect_failed", "connection_lost", "no_hub", "disconnected") else name
+        )
+        toast = Toast(self.toaster, intent)
+        toast.add_text(*texts)
+        if buttons:
+            toast.add_buttons(*buttons)
+        self.toaster.show_toast(toast, key, timeout)
+
+    def _show_compile_error(self, error: CompileError) -> None:
+        toast = Toast(self.toaster, "danger")
+        toast.add_text(tr("mpy/alerts.compilerError.message"))
+        toast.add_code(str(error))
+        if error.location and self._storage.exists(error.location[0]):
+            name, line = error.location
+
+            def goto() -> None:
+                if self.editor_panel.open(name):
+                    self.editor_panel.editor.goto_line(line)
+
+            toast.add_buttons(("code", tr("mpy/alerts.compilerError.gotoErrorButton"), goto, True))
+        self.toaster.show_toast(toast, "mpy.error", 0)
+
+    def closeEvent(self, event) -> None:
+        self._settings.setValue("window/geometry", self.saveGeometry())
+        self._usb_timer.stop()
+        for dialog in self.findChildren(Dialog):
+            dialog.reject()
+        self.camera.hide()
+        self.editor_panel.shutdown()
+        self.engine.stop()
+        self.hide()
+        self.session.shutdown()
+        event.accept()
+
+
+def app_icon() -> QIcon:
+    result = QIcon()
+    for size in (16, 32, 64, 128, 256):
+        result.addPixmap(icon_pixmap("app", "#ffffff", size))
+    return result
