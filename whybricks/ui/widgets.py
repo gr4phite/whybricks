@@ -29,7 +29,19 @@ from PySide6.QtWidgets import (
 from whybricks.hub.firmware import Hub
 from whybricks.i18n import tr
 from whybricks.python.modules import EXTENSION, FileNameValidation, validate_file_name
-from whybricks.ui.theme import BLUE, BLUE_HOVER, ORANGE, RED, alpha, icon, icon_pixmap, paint_icon, theme
+from whybricks.ui.theme import (
+    GRAY,
+    ON_ORANGE,
+    ORANGE,
+    ORANGE_HOVER,
+    RED,
+    YELLOW,
+    alpha,
+    icon,
+    icon_pixmap,
+    paint_icon,
+    theme,
+)
 
 
 def clear_layout(layout) -> None:
@@ -146,11 +158,11 @@ class ToolbarButton(QAbstractButton):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        color = QColor(BLUE)
+        color = QColor(ORANGE)
         if not self.isEnabled():
-            color = alpha(BLUE, 0.5)
+            color = alpha(ORANGE, 0.5)
         elif self.isDown() or self.underMouse() or self.isChecked():
-            color = QColor(BLUE_HOVER)
+            color = QColor(ORANGE_HOVER)
 
         # only the outer corners of a group are round
         rect = QRectF(self.rect())
@@ -164,18 +176,20 @@ class ToolbarButton(QAbstractButton):
         painter.fillPath(path, color)
 
         area = QRectF((self.width() - 50) / 2, (self.height() - 50) / 2, 50, 50)
+        if not self.isEnabled() and not self.busy:
+            painter.setOpacity(0.4)
         if self.busy:
             inner = area.adjusted(4, 4, -4, -4)
-            paint_spinner(painter, inner, "#ffffff", alpha("#ffffff", 0.3), self._angle, self.progress)
+            paint_spinner(painter, inner, ON_ORANGE, alpha(ON_ORANGE, 0.3), self._angle, self.progress)
         elif self.icon_name in ("document", "cog"):
             size = 40
             offset = (50 - size) / 2
-            paint_icon(painter, self.icon_name, area.adjusted(offset, offset, -offset, -offset), "#ffffff")
+            paint_icon(painter, self.icon_name, area.adjusted(offset, offset, -offset, -offset), ON_ORANGE)
         else:
-            paint_icon(painter, self.icon_name, area, "#ffffff")
+            paint_icon(painter, self.icon_name, area, ON_ORANGE)
 
         if self.hasFocus():
-            painter.setPen(QPen(alpha("#ffffff", 0.9), 2))
+            painter.setPen(QPen(alpha(ON_ORANGE, 0.9), 2))
             painter.drawRect(rect.adjusted(4, 4, -4, -4))
 
 
@@ -210,12 +224,12 @@ class FloatingButton(QAbstractButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(BLUE_HOVER if self.underMouse() or self.isChecked() else BLUE))
+        painter.setBrush(QColor(ORANGE_HOVER if self.underMouse() or self.isChecked() else ORANGE))
         painter.drawRoundedRect(self.rect(), 2, 2)
-        paint_icon(painter, self._icon_name, QRectF(11, 11, 18, 18), "#ffffff")
+        paint_icon(painter, self._icon_name, QRectF(11, 11, 18, 18), ON_ORANGE)
         if self.hasFocus():
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(alpha("#ffffff", 0.9), 2))
+            painter.setPen(QPen(alpha(ON_ORANGE, 0.9), 2))
             painter.drawRect(self.rect().adjusted(3, 3, -3, -3))
 
 
@@ -328,7 +342,7 @@ class Switch(QAbstractButton):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         c = theme.colors
         painter.setPen(QPen(QColor(c.active), 2) if self.hasFocus() else Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(BLUE) if self.isChecked() else alpha(c.muted, 0.35))
+        painter.setBrush(QColor(ORANGE) if self.isChecked() else alpha(c.muted, 0.35))
         painter.drawRoundedRect(QRectF(1, 3, 28, 16), 8, 8)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor("#ffffff"))
@@ -626,7 +640,7 @@ class Popover(QFrame):
 class Toast(QFrame):
     closed = Signal(str)
 
-    COLORS = {"primary": BLUE, "danger": RED, "warning": ORANGE}
+    COLORS = {"primary": GRAY, "danger": RED, "warning": YELLOW}
     ICONS = {"primary": "info-sign", "danger": "error", "warning": "warning-sign"}
 
     def __init__(self, parent: QWidget, intent: str, icon_name: str = ""):

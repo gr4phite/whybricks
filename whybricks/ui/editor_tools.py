@@ -56,7 +56,7 @@ hub = {hub_class}()
 
 KIND_ICONS = {
     1: ("function", "#8764b8"),
-    4: ("variable", "#0088ce"),
+    4: ("variable", "#c2540a"),
     5: ("cube", "#d67e00"),
     8: ("box", "#5f6b7c"),
     9: ("build", "#5f6b7c"),
@@ -94,15 +94,15 @@ class _CompletionDelegate(QStyledItemDelegate):
         c = theme.colors
         selected = index.row() == self.parent().currentRow()
         if selected:
-            painter.fillRect(option.rect, QColor(c.popup_selected))
+            painter.fillRect(option.rect, QColor(c.active))
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         name, color = KIND_ICONS.get(item["kind"], ("variable", "#5f6b7c"))
         top = option.rect.center().y() - 7
         paint_icon(
-            painter, name, QRectF(option.rect.left() + 4, top, 14, 14), "#ffffff" if selected else color
+            painter, name, QRectF(option.rect.left() + 4, top, 14, 14), c.on_active if selected else color
         )
         painter.setFont(theme.code_font)
-        painter.setPen(QColor("#ffffff" if selected else c.text))
+        painter.setPen(QColor(c.on_active if selected else c.text))
         area = option.rect.adjusted(23, 0, -4, 0)
         painter.drawText(area, Qt.AlignmentFlag.AlignVCenter, item["label"])
 

@@ -32,7 +32,7 @@ from whybricks.hub.protocol import HubKind
 from whybricks.hub.session import HubSession
 from whybricks.hub.usb import UsbHub
 from whybricks.i18n import tr
-from whybricks.ui.theme import icon_pixmap, paint_icon, theme
+from whybricks.ui.theme import ON_ORANGE, icon_pixmap, paint_icon, theme
 from whybricks.ui.widgets import (
     Dialog,
     FileNameField,
@@ -198,18 +198,18 @@ class _HubDelegate(QStyledItemDelegate):
             painter.drawPixmap(rect.left() + 8, rect.top() + 8, pixmap)
         else:
             area = QRectF(rect.left() + 20, rect.top() + 20, 24, 24)
-            paint_icon(painter, "cell-tower", area, "#ffffff" if selected else c.icon)
+            paint_icon(painter, "cell-tower", area, c.on_active if selected else c.icon)
         text = rect.adjusted(68, 10, -50, -10)
-        painter.setPen(QColor("#ffffff" if selected else c.text))
+        painter.setPen(QColor(c.on_active if selected else c.text))
         painter.drawText(
             text, Qt.AlignmentFlag.AlignTop if description else Qt.AlignmentFlag.AlignVCenter, name
         )
-        painter.setPen(QColor("#ffffff" if selected else c.muted))
+        painter.setPen(QColor(c.on_active if selected else c.muted))
         painter.drawText(text, Qt.AlignmentFlag.AlignBottom, description)
         if bars is not None:
             for i in range(4):
                 height = 5 + 4 * i
-                color = QColor("#ffffff" if selected else c.icon)
+                color = QColor(c.on_active if selected else c.icon)
                 color.setAlphaF(1 if i < bars else 0.25)
                 painter.fillRect(
                     QRectF(rect.right() - 36 + i * 6, rect.center().y() + 9 - height, 4, height), color
@@ -366,7 +366,7 @@ class AboutDialog(Dialog):
         row = QHBoxLayout()
         row.setSpacing(10)
         picture = QLabel()
-        picture.setPixmap(icon_pixmap("app", "#ffffff", 72))
+        picture.setPixmap(icon_pixmap("app", ON_ORANGE, 72))
         row.addWidget(picture, 0, Qt.AlignmentFlag.AlignTop)
         texts = QVBoxLayout()
         texts.setSpacing(8)

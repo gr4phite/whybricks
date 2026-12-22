@@ -47,7 +47,7 @@ from whybricks.ui.firmware_dialog import FirmwareDialog, InstallJob, RestoreJob
 from whybricks.ui.installer import Installer
 from whybricks.ui.panels import CameraView, Docs, Explorer, Settings, StatusBar
 from whybricks.ui.terminal import Terminal
-from whybricks.ui.theme import icon_pixmap, theme
+from whybricks.ui.theme import ON_ORANGE, icon_pixmap, theme
 from whybricks.ui.tour import Tour, make_steps
 from whybricks.ui.widgets import (
     Dialog,
@@ -826,5 +826,5 @@ class MainWindow(QWidget):
 def app_icon() -> QIcon:
     result = QIcon()
     for size in (16, 32, 64, 128, 256):
-        result.addPixmap(icon_pixmap("app", "#ffffff", size))
+        result.addPixmap(icon_pixmap("app", ON_ORANGE, size))
     return result

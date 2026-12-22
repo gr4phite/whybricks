@@ -1,6 +1,7 @@
-"""Colors, icons and styles that match Pybricks Code (and Blueprint)."""
+"""Colors, icons and styles of the app."""
 
 import json
+import re
 from dataclasses import dataclass
 from functools import cache
 
@@ -23,6 +24,7 @@ class Colors:
     divider: str
     accent: str
     active: str
+    on_active: str
     splitter: str
     splitter_hover: str
     card_header: str
@@ -38,7 +40,6 @@ class Colors:
     terminal_selection: str
     popup: str
     popup_border: str
-    popup_selected: str
     callout: str
     callout_text: str
 
@@ -51,8 +52,9 @@ LIGHT = Colors(
     muted="#5f6b7c",
     icon="#5f6b7c",
     divider="#d0d3d9",
-    accent="#215db0",
-    active="#2d72d2",
+    accent="#ad4a00",
+    active="#c2540a",
+    on_active="#ffffff",
     splitter="#dce0e5",
     splitter_hover="#abb3bf",
     card_header="#ffffff",
@@ -65,10 +67,9 @@ LIGHT = Colors(
     logo="#c5cbd3",
     terminal="#ffffff",
     terminal_text="#000000",
-    terminal_selection="#b5d5ff",
+    terminal_selection="#ffd3ad",
     popup="#f3f3f3",
     popup_border="#c8c8c8",
-    popup_selected="#0060c0",
     callout="#f3e9e3",
     callout_text="#935610",
 )
@@ -81,8 +82,9 @@ DARK = Colors(
     muted="#abb3bf",
     icon="#abb3bf",
     divider="#4a5059",
-    accent="#8abbff",
-    active="#4c90f0",
+    accent="#ffab66",
+    active="#ff964a",
+    on_active="#2a1200",
     splitter="#383e47",
     splitter_hover="#5f6b7c",
     card_header="#2f343c",
@@ -95,21 +97,22 @@ DARK = Colors(
     logo="#5f6b7c",
     terminal="#000000",
     terminal_text="#ffffff",
-    terminal_selection="#515151",
+    terminal_selection="#6b4423",
     popup="#252526",
     popup_border="#454545",
-    popup_selected="#04395e",
     callout="#42382f",
     callout_text="#fbb360",
 )
 
-BLUE = "#0088ce"
-BLUE_HOVER = "#0078b5"
+ORANGE = "#f98426"
+ORANGE_HOVER = "#ec7110"
+# white is hard to read on orange
+ON_ORANGE = "#2a1200"
+GRAY = "#404854"
 RED = "#cd4246"
 RED_HOVER = "#ac2f33"
 GREEN = "#238551"
-ORANGE = "#fbb360"
-ORANGE_HOVER = "#ec9a3c"
+YELLOW = "#f5cf4d"
 
 
 class Theme(QObject):
@@ -166,7 +169,7 @@ def _icon_paths() -> dict[str, list[str]]:
 def _renderer(name: str, color: str) -> QSvgRenderer:
     file = RESOURCES / "icons" / f"{name}.svg"
     if file.exists():
-        svg = file.read_text().replace('fill="#ffffff"', f'fill="{color}"')
+        svg = re.sub(r'"#fff(fff)?"', f'"{color}"', file.read_text())
     else:
         paths = "".join(f'<path d="{d}" fill-rule="evenodd"/>' for d in _icon_paths()[name])
         svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="{color}">{paths}</svg>'
@@ -209,8 +212,8 @@ def style_sheet(c: Colors) -> str:
     #window, #statusFill {{ background: {c.main}; }}
     #sidebar, #docs {{ background: {c.background}; }}
     #tabbar {{ background: {c.tabs}; }}
-    #statusbar {{ background: {BLUE}; }}
-    #statusbar * {{ color: #f6f7f9; }}
+    #statusbar {{ background: {ORANGE}; }}
+    #statusbar * {{ color: {ON_ORANGE}; }}
     #card {{ background: {c.background}; border-radius: 2px; }}
     #cardHeader, #cardFooter {{ background: {c.card_header}; }}
     #cardHeader {{ border-bottom: 1px solid {c.divider}; }}
@@ -232,10 +235,10 @@ def style_sheet(c: Colors) -> str:
     QPushButton:pressed, QPushButton:checked {{ background: {c.pressed}; }}
     QPushButton:focus {{ border-color: {c.active}; }}
     QPushButton:disabled {{ color: {rgba(c.muted, 0.6)}; background: {c.hover}; border-color: {c.hover}; }}
-    QPushButton[kind="primary"] {{ background: {BLUE}; border-color: {BLUE}; color: white; }}
-    QPushButton[kind="primary"]:hover, QPushButton[kind="primary"]:focus {{ background: {BLUE_HOVER}; }}
+    QPushButton[kind="primary"] {{ background: {ORANGE}; border-color: {ORANGE}; color: {ON_ORANGE}; }}
+    QPushButton[kind="primary"]:hover, QPushButton[kind="primary"]:focus {{ background: {ORANGE_HOVER}; }}
     QPushButton[kind="primary"]:disabled {{
-        background: {rgba(BLUE, 0.5)}; border-color: transparent; color: {rgba("#ffffff", 0.6)};
+        background: {rgba(ORANGE, 0.5)}; border-color: transparent; color: {rgba(c.text, 0.5)};
     }}
     QPushButton[kind="danger"] {{ background: {RED}; border-color: {RED}; color: white; }}
     QPushButton[kind="danger"]:hover, QPushButton[kind="danger"]:focus {{ background: {RED_HOVER}; }}
@@ -243,7 +246,7 @@ def style_sheet(c: Colors) -> str:
     QPushButton[kind="minimal"]:hover {{ background: {c.hover}; }}
     QPushButton[kind="minimal"]:pressed {{ background: {c.pressed}; }}
     QPushButton[kind="minimal"]:focus {{ border-color: {c.active}; }}
-    #statusbar QPushButton[kind="minimal"]:hover {{ background: rgba(255,255,255,0.15); }}
+    #statusbar QPushButton[kind="minimal"]:hover {{ background: rgba(0,0,0,0.12); }}
     QPushButton[kind="hub"] {{ border-radius: 8px; padding: 9px; background: {c.control}; }}
     QPushButton[kind="hub"]:hover {{ background: {c.control_hover}; }}
     QPushButton[kind="hub"]:checked {{ background: {c.pressed}; }}
@@ -251,18 +254,18 @@ def style_sheet(c: Colors) -> str:
 
     QLineEdit {{
         background: {c.input}; border: 1px solid {c.control_border}; border-radius: 2px;
-        padding: 0 9px; min-height: 28px; selection-background-color: {c.active}; selection-color: white;
+        padding: 0 9px; min-height: 28px; selection-background-color: {c.active}; selection-color: {c.on_active};
     }}
     QLineEdit:focus {{ border-color: {c.active}; }}
     QLineEdit[invalid="true"] {{ border-color: {RED}; }}
 
     QListWidget, QTextBrowser, QTreeWidget {{
         background: {c.input}; border: 1px solid {c.divider}; outline: none;
-        selection-background-color: {c.active}; selection-color: white;
+        selection-background-color: {c.active}; selection-color: {c.on_active};
     }}
     QListWidget::item {{ min-height: 28px; padding-left: 6px; }}
     QListWidget::item:hover {{ background: {c.hover}; }}
-    QListWidget::item:selected {{ background: {c.active}; color: white; }}
+    QListWidget::item:selected {{ background: {c.active}; color: {c.on_active}; }}
     QTextBrowser[role="plain"] {{ background: transparent; border: none; }}
     #dropzone {{ border: 2px dashed {c.divider}; color: {c.muted}; padding: 18px; border-radius: 2px; }}
     #dropzone:hover {{ border-color: {c.active}; }}
@@ -280,9 +283,9 @@ def style_sheet(c: Colors) -> str:
     QCheckBox::indicator {{ border-radius: 2px; }}
     QRadioButton::indicator {{ border-radius: 8px; }}
     QCheckBox::indicator:checked, QRadioButton::indicator:checked {{
-        background: {BLUE}; border-color: {BLUE};
+        background: {ORANGE}; border-color: {ORANGE};
     }}
-    QRadioButton::indicator:checked {{ image: none; border: 4px solid {BLUE}; background: white; width: 8px; height: 8px; }}
+    QRadioButton::indicator:checked {{ image: none; border: 4px solid {ORANGE}; background: white; width: 8px; height: 8px; }}
     QCheckBox::indicator:checked {{ image: url({(RESOURCES / "icons" / "check.svg").as_posix()}); }}
     QCheckBox::indicator:disabled {{ border-color: {c.divider}; background: {c.hover}; }}
 

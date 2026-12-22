@@ -18,7 +18,7 @@ from whybricks.files import FileStorage
 from whybricks.hub.session import HubSession, Link
 from whybricks.i18n import tr
 from whybricks.python.completion import CompletionEngine, CompletionStatus
-from whybricks.ui.theme import GREEN, RED, icon_pixmap, paint_icon, theme
+from whybricks.ui.theme import GREEN, ON_ORANGE, RED, icon_pixmap, paint_icon, theme
 from whybricks.ui.widgets import (
     Divider,
     IconButton,
@@ -339,7 +339,7 @@ class Battery(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#f6f7f9"))
+        painter.setBrush(QColor(ON_ORANGE))
         painter.drawRoundedRect(3, 7, 30, 16, 3, 3)
         painter.drawRoundedRect(33, 11, 3, 8, 1, 1)
         painter.setBrush(QColor(RED if self.low else GREEN))
@@ -365,7 +365,7 @@ class StatusBar(QWidget):
         self._completion.setAccessibleName(tr("status-bar.completionEngineStatus.label"))
         self._completion.setCursor(Qt.CursorShape.PointingHandCursor)
         self._completion.mousePressEvent = lambda _: self._show_completion()
-        self._spinner = Spinner(16, "#ffffff")
+        self._spinner = Spinner(16, ON_ORANGE)
         self._spinner.mousePressEvent = lambda _: self._show_completion()
         row.addWidget(self._completion)
         row.addWidget(self._spinner)
@@ -394,7 +394,7 @@ class StatusBar(QWidget):
         name = {CompletionStatus.READY: "tick-circle", CompletionStatus.FAILED: "error"}.get(
             self._engine.status, "disable"
         )
-        self._completion.setPixmap(icon_pixmap(name, "#f6f7f9"))
+        self._completion.setPixmap(icon_pixmap(name, ON_ORANGE))
 
     def _show_completion(self) -> None:
         name = self._engine.status.name.lower()

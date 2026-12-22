@@ -249,7 +249,7 @@ class _Step(QFrame):
             circle.setAlphaF(0.65)
         painter.setBrush(circle)
         painter.drawEllipse(QRectF(18, 10, 24, 24))
-        painter.setPen(QColor("#ffffff"))
+        painter.setPen(QColor(c.on_active if self.current else c.background))
         painter.drawText(QRectF(18, 10, 24, 24), Qt.AlignmentFlag.AlignCenter, str(self._number))
         painter.setPen(QColor(c.active if self.current else c.text if self.available else c.muted))
         painter.drawText(QRectF(50, 0, self.width() - 54, 44), Qt.AlignmentFlag.AlignVCenter, self._title)
