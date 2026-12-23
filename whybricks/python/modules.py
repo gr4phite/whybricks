@@ -77,15 +77,14 @@ def compile_mpy(file_name: str, script: str, abi: int = 6) -> bytes:
     return mpy
 
 
-def compile_multi_mpy(
-    path: str, script: str, read_file: Callable[[str], str | None], legacy_main: bool = False
-) -> bytes:
-    """Compiles a program and all user modules that it imports.
+def find_modules(
+    path: str, script: str, read_file: Callable[[str], str | None], main_name: str = ""
+) -> dict[str, tuple[str, str]]:
+    """Finds a program and all user modules that it imports, as their path and contents.
 
     Modules can be next to the program or in the main folder of the project.
-    Each one is encoded as its size, zero-terminated name and .mpy data.
     """
-    main_name = "__main__" if legacy_main else PurePosixPath(path).stem
+    main_name = main_name or PurePosixPath(path).stem
     folders = dict.fromkeys([PurePosixPath(path).parent, PurePosixPath()])
     files = {main_name: (path, script)}
     checked = {main_name}
@@ -103,9 +102,20 @@ def compile_multi_mpy(
                     files[module] = (module_path, contents)
                     unchecked.append(contents)
                     break
+    return files
 
+
+def compile_multi_mpy(
+    path: str, script: str, read_file: Callable[[str], str | None], legacy_main: bool = False
+) -> bytes:
+    """Compiles a program and all user modules that it imports.
+
+    Each one is encoded as its size, zero-terminated name and .mpy data.
+    """
     blob = b""
-    for module, (module_path, contents) in files.items():
+    for module, (module_path, contents) in find_modules(
+        path, script, read_file, "__main__" if legacy_main else ""
+    ).items():
         mpy = compile_mpy(module_path, contents)
         blob += struct.pack("<I", len(mpy)) + module.encode() + b"\0" + mpy
     return blob
