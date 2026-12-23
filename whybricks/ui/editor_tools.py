@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QStyledItemDelegate,
-    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -23,8 +22,9 @@ from whybricks.python.completion import CompletionEngine
 from whybricks.python.imports import add_import
 from whybricks.ui.editor import CodeEditor
 from whybricks.ui.highlighter import is_code
+from whybricks.ui.paint import paints
 from whybricks.ui.theme import alpha, paint_icon, theme
-from whybricks.ui.widgets import IconButton, shadow
+from whybricks.ui.widgets import DocsBrowser, IconButton, shadow
 
 # hub templates, offered on the first line and in the new file dialog
 TEMPLATES = {
@@ -158,6 +158,7 @@ class _CompletionDelegate(QStyledItemDelegate):
     def sizeHint(self, option, index) -> QSize:
         return QSize(100, 24 + 2 * theme.zoom)
 
+    @paints
     def paint(self, painter: QPainter, option, index) -> None:
         item = index.data(Qt.ItemDataRole.UserRole)
         c = theme.colors
@@ -219,7 +220,7 @@ class CompletionPopup(QFrame):
         self._list.currentRowChanged.connect(self._update_details)
         self._list.itemClicked.connect(lambda _: self._accept())
         row.addWidget(self._list)
-        self._details = QTextBrowser()
+        self._details = DocsBrowser()
         self._details.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._details.setFixedWidth(400)
         self._details.setStyleSheet("QTextBrowser { border: none; background: transparent; padding: 4px; }")
@@ -446,7 +447,7 @@ class SignaturePopup(QFrame):
         self._signature = QLabel()
         self._signature.setWordWrap(True)
         layout.addWidget(self._signature)
-        self._docs = QTextBrowser()
+        self._docs = DocsBrowser()
         self._docs.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._docs.setStyleSheet("QTextBrowser { border: none; background: transparent; }")
         layout.addWidget(self._docs)
@@ -739,6 +740,7 @@ class _Option(IconButton):
         self.setCheckable(True)
         self.setFixedSize(26, 26)
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)

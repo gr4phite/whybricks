@@ -10,6 +10,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
 
 from whybricks.constants import RESOURCES
+from whybricks.settings import read_number
 
 
 @dataclass(frozen=True)
@@ -139,7 +140,7 @@ class Theme(QObject):
         system = QApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark
         saved = settings.value("appearance/darkMode")
         self.dark = system if saved is None else saved in (True, "true")
-        self.zoom = int(settings.value("appearance/zoom", 0))
+        self.zoom = int(read_number(settings, "appearance/zoom", 0, -4, 12))
         self.apply()
 
     def set_dark(self, dark: bool) -> None:

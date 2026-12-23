@@ -10,6 +10,24 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+MAX_MEMORY = 700_000_000
+
+
+def used_memory() -> int:
+    """What this process uses, in bytes. 0 if this system does not tell."""
+    if sys.platform == "linux":
+        import os
+
+        # ru_maxrss would start with the memory of the app, because that started this process
+        with open("/proc/self/statm", encoding="ascii") as file:
+            return int(file.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    try:
+        import resource
+    except ImportError:
+        return 0
+    used = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return used if sys.platform == "darwin" else used * 1024
+
 
 def find_modules(folders: list[str]) -> set[str]:
     modules = set()
@@ -45,6 +63,8 @@ def find_definition(code: str, line: int, column: int) -> str:
 
 def main() -> None:
     (package_folder,) = sys.argv[1:]
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")
     # results go to the real stdout, so nothing else may end up there
     output, sys.stdout = sys.stdout, sys.stderr
     sys.path.insert(0, package_folder)
@@ -90,10 +110,13 @@ def main() -> None:
             sys.path[:] = own_path + request["folders"]
             pybricks_jedi.update_user_modules(find_modules(request["folders"]))
             result = functions[request["kind"]](request)
-        except Exception as e:
+        except (Exception, RecursionError) as e:
             print(f"{request['kind']} failed: {e!r}", file=sys.stderr)
             result = None
         send({"id": request["id"], "result": result})
+        if used_memory() > MAX_MEMORY:
+            # jedi remembers everything, so start over. The app starts another one.
+            return
 
 
 if __name__ == "__main__":

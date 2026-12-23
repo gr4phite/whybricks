@@ -9,19 +9,25 @@ from PySide6.QtWidgets import QFileDialog, QMenu, QWidget
 from whybricks import git
 from whybricks.files import default_project, projects_folder
 from whybricks.i18n import tr
+from whybricks.settings import read_json
 from whybricks.ui.dialogs import TextDialog
 from whybricks.ui.theme import icon
+from whybricks.ui.widgets import new_menu, plain
 
 MAX_RECENT = 10
 
 
+def is_folder(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except (OSError, ValueError):
+        return False
+
+
 def recent_projects(settings: QSettings) -> list[Path]:
     """Projects that still exist, the last one first."""
-    try:
-        paths = json.loads(settings.value("projects/recent", "[]"))
-    except ValueError:
-        paths = []
-    return [Path(p) for p in paths if Path(p).is_dir()]
+    paths = [Path(p) for p in read_json(settings, "projects/recent", []) if isinstance(p, str)]
+    return [p for p in paths if is_folder(p)]
 
 
 def last_project(settings: QSettings) -> Path:
@@ -53,12 +59,12 @@ class ProjectMenu(QObject):
         self._settings = settings
 
     def make(self, current: Path) -> QMenu:
-        menu = QMenu(self._window)
+        menu = new_menu(self._window)
         menu.setToolTipsVisible(True)
         for folder in recent_projects(self._settings):
             name = "tick" if folder == current else "blank"
             action = menu.addAction(icon(name), folder.name.replace("&", "&&"))
-            action.setToolTip(str(folder))
+            action.setToolTip(plain(str(folder)))
             action.triggered.connect(lambda _, folder=folder: self.chosen.emit(folder))
         menu.addSeparator()
         menu.addAction(icon("folder-new"), tr("projects.new")).triggered.connect(lambda: self.create())

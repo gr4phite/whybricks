@@ -16,6 +16,8 @@ import jedi
 import pybricks_jedi
 from pyflakes import checker, messages
 
+from whybricks.python.modules import CODE_ERRORS
+
 MODULES = ("pybricks.hubs", "pybricks.pupdevices", "pybricks.ev3devices", "pybricks.nxtdevices",
            "pybricks.iodevices", "pybricks.parameters", "pybricks.robotics", "pybricks.tools",
            "pybricks.messaging", "umath", "urandom", "ustruct", "ujson", "usys", "uselect", "uio", "uerrno",
@@ -42,7 +44,7 @@ def _public_names(path: Path) -> dict[str, int]:
     """The names at the top of a file and what kind they are."""
     try:
         tree = ast.parse(path.read_text("utf-8-sig"))
-    except (OSError, SyntaxError, ValueError):
+    except (*CODE_ERRORS, OSError):
         return {}
     names = {}
     for node in tree.body:
@@ -243,6 +245,19 @@ def _imports(tree: ast.AST, places: _Places, user_modules: set[str]) -> Iterator
             yield _problem("error", text, line, start, start + len(name))
 
 
+# these make code look different from what it does (CVE-2021-42574)
+HIDDEN = re.compile("[\u202a-\u202e\u2066-\u2069\u200b-\u200f\u2060\ufeff]")
+
+
+def _hidden_letters(lines: list[str]) -> list[dict]:
+    text = "There is an invisible character here. It can make code look different from what it does."
+    return [
+        _problem("warning", text, i, m.start(), m.end())
+        for i, line in enumerate(lines, 1)
+        for m in HIDDEN.finditer(line)
+    ]
+
+
 def check(request: dict, index: Index) -> list[dict]:
     code = request["code"]
     places = _Places(code)
@@ -250,10 +265,10 @@ def check(request: dict, index: Index) -> list[dict]:
         tree = ast.parse(code)
     except SyntaxError as e:
         return [_syntax_problem(e, places.lines)]
-    except ValueError:
+    except CODE_ERRORS:
         return []
 
-    problems = list(_imports(tree, places, pybricks_jedi.user_modules))
+    problems = _hidden_letters(places.lines) + list(_imports(tree, places, pybricks_jedi.user_modules))
     bad_imports = {p["line"] for p in problems}
     for message in checker.Checker(tree).messages:
         line, start = message.lineno, places.column(message.lineno, message.col)
@@ -310,7 +325,7 @@ class Hints:
         code = request["code"]
         try:
             tree = ast.parse(code)
-        except (SyntaxError, ValueError):
+        except CODE_ERRORS:
             return {"hints": None, "more": False}
         # these decide what a name is, so everything has to be looked up again
         definitions = re.findall(r"^.*(?:=|\bimport\b|\bdef\b|\bclass\b).*$", code, re.M)

@@ -12,7 +12,9 @@ from tests.conftest import wait_until
 from tests.fake_bluez import FakeBootloader, echo, forever
 from whybricks.constants import VENDOR
 from whybricks.files import FileStorage
+from whybricks.hub import ble
 from whybricks.hub.firmware import Hub
+from whybricks.hub.protocol import PYBRICKS_SERVICE
 from whybricks.hub.runner import AsyncRunner
 from whybricks.hub.session import Link, Runtime
 from whybricks.python.completion import CompletionStatus
@@ -80,6 +82,47 @@ def connect(window):
     wait_until(lambda: window.session.runtime == Runtime.IDLE)
 
 
+def test_stop_scanning_right_away(bluez, window):
+    async def scan() -> None:
+        scanner = ble.HubScanner(PYBRICKS_SERVICE, lambda hubs: None)
+        start = asyncio.create_task(scanner.start())
+        await asyncio.sleep(0)
+        await scanner.stop()
+        await start
+
+    window._runner.submit(scan()).result(10)
+    assert not bluez.scanning
+
+
+def test_run_connects_first(bluez, window):
+    hub = bluez.add_hub()
+    window._storage.write("main.py", "print(1)\n")
+    window.editor_panel.open("main.py")
+
+    # nothing happens later if somebody closes the list
+    window.activateWindow()
+    wait_until(window.isActiveWindow)
+    closed = []
+    in_dialog(window, HubChooser, lambda dialog: closed.append(dialog.reject()))
+    QTest.keyClick(window, Qt.Key.Key_F5)
+    assert closed and not window._run_next
+    wait_until(lambda: not bluez.scanning)
+    connect(window)
+    assert "hello" not in window.terminal.text
+    window.session.disconnect_hub()
+    wait_until(lambda: window.session.link == Link.DISCONNECTED)
+
+    def choose(dialog: HubChooser):
+        if not dialog._hubs:
+            return False
+        QTest.keyClick(dialog._list, Qt.Key.Key_Return)
+
+    in_dialog(window, HubChooser, choose)
+    QTest.mouseClick(window.run_button, Qt.MouseButton.LeftButton)
+    wait_until(lambda: "hello" in window.terminal.text)
+    assert list(hub.modules()) == ["main"] and not window._run_next
+
+
 def test_from_new_file_to_running_program(bluez, window):
     hub = bluez.add_hub()
 
@@ -94,10 +137,12 @@ def test_from_new_file_to_running_program(bluez, window):
     window.create_file()
     assert window.editor_panel.active == "my_robot.py"
     assert "MoveHub" in window.editor_panel.text
-    assert not window.run_button.isEnabled()
+    assert window._sidebar.currentWidget() is window.explorer
+    # it connects first
+    assert "Connect" in window.run_button.toolTip()
 
     connect(window)
-    assert window.run_button.isEnabled()
+    assert window.run_button.isEnabled() and "Connect" not in window.run_button.toolTip()
     assert window.status_bar._hub.text() == "Rover"
 
     QTest.keyClick(window, Qt.Key.Key_F5)

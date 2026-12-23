@@ -4,9 +4,9 @@ import importlib.metadata
 import shutil
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable
 from enum import Enum, auto
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, QSettings, QSize, Qt, QTimer, Signal
@@ -33,6 +33,8 @@ from whybricks.hub.protocol import HubKind
 from whybricks.hub.session import HubSession
 from whybricks.hub.usb import UsbHub
 from whybricks.i18n import tr
+from whybricks.settings import read_bool
+from whybricks.ui.paint import paints
 from whybricks.ui.theme import app_pixmap, icon_pixmap, paint_icon, theme
 from whybricks.ui.widgets import (
     Dialog,
@@ -62,7 +64,7 @@ class NewFileDialog(Dialog):
 
         self.body.addWidget(label(tr("explorer/newFileWizard.template.label"), "heading"))
         self._use_template = Switch(tr("explorer/newFileWizard.useTemplate.label"))
-        self._use_template.setChecked(settings.value("newFileWizard/useTemplate", True, bool))
+        self._use_template.setChecked(read_bool(settings, "newFileWizard/useTemplate", True))
         self._use_template.toggled.connect(self._update)
         self.body.addWidget(self._use_template)
         self._description = label("", "muted")
@@ -256,6 +258,7 @@ class _HubDelegate(QStyledItemDelegate):
     def sizeHint(self, option, index) -> QSize:
         return QSize(100, 64)
 
+    @paints
     def paint(self, painter: QPainter, option, index) -> None:
         name, description, image, bars = index.data(Qt.ItemDataRole.UserRole)
         c = theme.colors
@@ -522,7 +525,7 @@ class LicensesDialog(Dialog):
         self._list.currentTextChanged.connect(self._show)
         row.addWidget(self._list)
         right = QVBoxLayout()
-        self._info = label(tr("licenses.help.selectPackage"))
+        self._info = label("", rich=True)
         self._text = QTextBrowser()
         self._text.setMinimumHeight(380)
         right.addWidget(self._info)
@@ -533,9 +536,9 @@ class LicensesDialog(Dialog):
     def _show(self, name: str) -> None:
         author, license_name, text = self._licenses[name]
         self._info.setText(
-            f"{bold(tr('licenses.packageLabel'))} {name}<br>"
-            f"{bold(tr('licenses.authorLabel'))} {author.replace('<', '&lt;')}<br>"
-            f"{bold(tr('licenses.licenseLabel'))} {license_name}"
+            f"{bold(tr('licenses.packageLabel'))} {escape(name)}<br>"
+            f"{bold(tr('licenses.authorLabel'))} {escape(author)}<br>"
+            f"{bold(tr('licenses.licenseLabel'))} {escape(license_name)}"
         )
         self._text.setPlainText(text)
 
@@ -579,16 +582,21 @@ class LinuxDialog(Dialog):
         self.add_buttons(button(tr("linuxUdevRulesDialog.closeButton.label"), self.reject))
 
     def _install(self) -> None:
-        # root can't always read files of the user, for example in an AppImage
-        with tempfile.NamedTemporaryFile("w", suffix=".rules", delete=False) as file:
-            file.write(RULES.read_text())
-        script = 'install -m 644 "$1" "$2" && udevadm control --reload'
+        # Root gets the contents and not a file, which could be changed until the password is typed
+        script = 'umask 022 && printf %s "$1" > "$2" && udevadm control --reload'
         self._process = subprocess.Popen(
-            ["pkexec", "sh", "-c", script, "sh", file.name, str(RULES_TARGET)],
+            [
+                shutil.which("pkexec"),
+                "/bin/sh",
+                "-c",
+                script,
+                "sh",
+                RULES.read_text("utf-8"),
+                str(RULES_TARGET),
+            ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        self._file = Path(file.name)
         self._timer = QTimer(self, interval=200)
         self._timer.timeout.connect(self._check)
         self._timer.start()
@@ -597,7 +605,6 @@ class LinuxDialog(Dialog):
         if (code := self._process.poll()) is None:
             return
         self._timer.stop()
-        self._file.unlink(missing_ok=True)
         self._status.setText(tr(f"linuxUdevRulesDialog.{'failed' if code else 'installed'}"))
         self._status.show()
         self.refresh()

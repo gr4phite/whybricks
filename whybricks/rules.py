@@ -66,11 +66,22 @@ def has_rules() -> bool:
     return (_folder() / str(season()) / COMPLETE).exists()
 
 
+class _OnlyHttps(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, address):
+        if not address.startswith("https://"):
+            raise urllib.error.URLError("redirected to an address without encryption")
+        return super().redirect_request(request, response, code, message, headers, address)
+
+
+OPENER = urllib.request.build_opener(_OnlyHttps)
+
+
 def _download(year: int, name: str) -> Path:
     url = BASE_URL.format(season=year, name=name)
     request = urllib.request.Request(url, headers={"User-Agent": APP_NAME})
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        # the address always starts with https, and redirects have to stay there
+        with OPENER.open(request, timeout=30) as response:
             data = response.read(MAX_SIZE)
     except urllib.error.HTTPError as e:
         if e.code == 404:

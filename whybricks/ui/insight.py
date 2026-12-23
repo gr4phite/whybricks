@@ -5,15 +5,18 @@ from collections.abc import Callable
 
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QTextCursor
-from PySide6.QtWidgets import QFrame, QLabel, QMenu, QTextBrowser, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 
 from whybricks.i18n import tr
 from whybricks.python.completion import CompletionEngine, CompletionStatus
 from whybricks.python.imports import add_import, remove_import
+from whybricks.python.modules import CODE_ERRORS
 from whybricks.ui.editor import CodeEditor
 from whybricks.ui.editor_tools import CLASS, FUNCTION, VARIABLE, place_popup, tidy_docs
 from whybricks.ui.highlighter import is_code
+from whybricks.ui.paint import paints
 from whybricks.ui.theme import RED, YELLOW, theme
+from whybricks.ui.widgets import DocsBrowser, new_menu
 
 # nobody wants to hear about a mistake in the middle of a word
 GRACE = 1000
@@ -57,6 +60,7 @@ class Stripe(QWidget):
             self.setGeometry(watched.rect())
         return False
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         count = max(1, self._editor.blockCount())
@@ -83,7 +87,7 @@ class HoverPopup(QFrame):
         self._problem.linkActivated.connect(lambda link: on_fix(int(link)))
         self._title = QLabel()
         self._title.setWordWrap(True)
-        self._docs = QTextBrowser()
+        self._docs = DocsBrowser()
         self._docs.setStyleSheet("QTextBrowser { border: none; background: transparent; }")
         self._docs.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         for widget in (self._problem, self._title, self._docs):
@@ -252,7 +256,7 @@ class Insight(QObject):
     def show_fixes(self) -> None:
         self.hide()
         problem, fixes = self.fixes_at_cursor()
-        menu = QMenu(self._editor)
+        menu = new_menu(self._editor)
         for fix in fixes:
             menu.addAction(fix_title(fix)).triggered.connect(lambda _, fix=fix: self.apply(problem, fix))
         if not fixes:
@@ -395,7 +399,7 @@ def outline(text: str) -> list[tuple[str, int, int]]:
     """Functions, classes and constants: the name with where it is in, the line and the kind."""
     try:
         tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    except CODE_ERRORS:
         return []
     result = []
 

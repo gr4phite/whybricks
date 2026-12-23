@@ -11,6 +11,7 @@ from whybricks.camera import MIN_POINTS, CalibrationError, Camera, Projection, e
 from whybricks.i18n import tr
 from whybricks.track import Track
 from whybricks.ui.field import CAMERA_BLUE, FieldMap
+from whybricks.ui.paint import paints
 from whybricks.ui.theme import ON_ORANGE, ORANGE, alpha
 from whybricks.ui.widgets import Dialog, IconButton, Switch, button, label
 from whybricks.ui.wro_dialogs import Counter
@@ -146,6 +147,7 @@ class PictureView(QWidget):
         else:
             super().keyPressEvent(event)
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -246,6 +248,7 @@ class PointMap(FieldMap):
         self._dragged = None
         super().mouseReleaseEvent(event)
 
+    @paints
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
         painter = QPainter(self)

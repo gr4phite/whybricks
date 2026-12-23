@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 class AsyncRunner:
     def __init__(self) -> None:
         self.loop = asyncio.new_event_loop()
+        self._is_stopped = False
         self._thread = threading.Thread(target=self._run, name="hub-io", daemon=True)
         self._thread.start()
 
@@ -26,6 +27,12 @@ class AsyncRunner:
         self.loop.run_forever()
 
     def submit(self, coro: Coroutine) -> Future:
+        if self._is_stopped:
+            # the app closes, and nobody waits for this any more
+            coro.close()
+            future = Future()
+            future.cancel()
+            return future
         future = asyncio.run_coroutine_threadsafe(coro, self.loop)
         future.add_done_callback(_log_error)
         return future
@@ -38,6 +45,7 @@ class AsyncRunner:
         self.loop.call_soon_threadsafe(fn, *args)
 
     def stop(self) -> None:
+        self._is_stopped = True
         self.loop.call_soon_threadsafe(self.loop.stop)
         self._thread.join(2)
 

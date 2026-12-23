@@ -1,6 +1,7 @@
 """Changes numbers of a program, also while it runs."""
 
 import math
+from html import escape
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
@@ -86,7 +87,7 @@ class Row(QWidget):
         super().__init__()
         self.parameter = parameter
         self._panel = panel
-        self._name = label("", wrap=False)
+        self._name = label("", wrap=False, rich=True)
         self._name.setToolTip(parameter.name)
         self._name.setMinimumWidth(20)
         row = QHBoxLayout(self)
@@ -122,6 +123,7 @@ class Row(QWidget):
         name = self.parameter.name
         if len(name) > 13:
             name = name[:12] + "…"
+        name = escape(name)
         is_changed = self.parameter.key in self._panel.values
         self._name.setText(f"<b>{name}</b> *" if is_changed else name)
         if is_changed:
@@ -170,7 +172,7 @@ class ParametersPanel(QWidget):
         self._list.setContentsMargins(0, 0, 0, 0)
         self._list.setSpacing(4)
         layout.addWidget(scrollable(content), 1)
-        self._help = label("", "help")
+        self._help = label("", "help", rich=True)
         layout.addWidget(self._help)
         self._undo = button(tr("parameters.undo"), self.undo)
         self._save = button(tr("parameters.save"), self.save_wanted.emit, "primary")

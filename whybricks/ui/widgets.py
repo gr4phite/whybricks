@@ -17,18 +17,22 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSizePolicy,
     QSplitter,
     QSplitterHandle,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
 from whybricks.hub.firmware import Hub
 from whybricks.i18n import tr
 from whybricks.python.modules import EXTENSION, FileNameValidation, validate_file_name
+from whybricks.ui.paint import paints
 from whybricks.ui.theme import (
     GRAY,
     ON_ORANGE,
@@ -53,10 +57,27 @@ def clear_layout(layout) -> None:
             clear_layout(item.layout())
 
 
-def label(text: str, role: str = "", wrap: bool = True) -> QLabel:
-    result = QLabel(text)
+def new_menu(parent: QWidget) -> QMenu:
+    """A menu that is gone after it was closed. Otherwise all of them would stay until the end."""
+    menu = QMenu(parent)
+    menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    return menu
+
+
+def plain(text: str) -> str:
+    """For tooltips, which show HTML as soon as the text looks like it. Names of files can look like it."""
+    return f"<p>{escape(text)}</p>" if "<" in text else text
+
+
+def label(text: str, role: str = "", wrap: bool = True, rich: bool = False) -> QLabel:
+    """Names and errors come from other people, so HTML has to be asked for. Escape what goes in."""
+    result = QLabel()
+    result.setTextFormat(Qt.TextFormat.RichText if rich else Qt.TextFormat.PlainText)
+    result.setText(text)
     result.setWordWrap(wrap)
-    result.setOpenExternalLinks(True)
+    if rich:
+        result.setOpenExternalLinks(False)
+        result.linkActivated.connect(lambda link: open_url(link) if link.startswith("https:") else None)
     if role:
         result.setProperty("role", role)
     return result
@@ -73,7 +94,23 @@ def button(text: str, on_click: Callable[[], None] | None = None, kind: str = ""
 
 
 def open_url(url: str) -> None:
-    QDesktopServices.openUrl(QUrl(url))
+    """Only for websites. Other addresses can start programs."""
+    address = QUrl(url)
+    if address.scheme() in ("https", "http") and address.host():
+        QDesktopServices.openUrl(address)
+
+
+class DocsBrowser(QTextBrowser):
+    """Shows documentation from the code of a project, which can be from anybody."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setOpenLinks(False)
+        self.anchorClicked.connect(lambda url: open_url(url.toString()))
+
+    def loadResource(self, kind: int, name: QUrl) -> None:
+        """Pictures could be on another computer, which would then know about it."""
+        return None
 
 
 def paint_spinner(
@@ -112,6 +149,7 @@ class Spinner(QWidget):
         self._angle = (self._angle + 12) % 360
         self.update()
 
+    @paints
     def paintEvent(self, event) -> None:
         color = self._color or theme.colors.muted
         paint_spinner(QPainter(self), QRectF(self.rect()), color, alpha(color, 0.25), self._angle, None)
@@ -141,7 +179,7 @@ class ToolbarButton(QAbstractButton):
         if busy != self._timer.isActive():
             self._timer.start() if busy else self._timer.stop()
         if tooltip != self.toolTip():
-            self.setToolTip(tooltip)
+            self.setToolTip(plain(tooltip))
             self.setAccessibleDescription(tooltip)
         self.setEnabled(enabled and not busy)
         self.update()
@@ -155,6 +193,7 @@ class ToolbarButton(QAbstractButton):
             self.update()
         return super().event(event)
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -192,6 +231,7 @@ class ToolbarButton(QAbstractButton):
 class ToolbarGroup(QWidget):
     def __init__(self, *buttons: ToolbarButton):
         super().__init__()
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -216,6 +256,7 @@ class FloatingButton(QAbstractButton):
             self.update()
         return super().event(event)
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -237,7 +278,7 @@ class IconButton(QAbstractButton):
         self.icon_name = icon_name
         self.color = color
         self.count = 0
-        self.setToolTip(tooltip)
+        self.setToolTip(plain(tooltip))
         self.setAccessibleName(tooltip)
         self.setFixedSize(30, 30)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
@@ -249,6 +290,7 @@ class IconButton(QAbstractButton):
             self.update()
         return super().event(event)
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -312,6 +354,7 @@ class MenuButton(QAbstractButton):
             self.update()
         return super().event(event)
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -354,6 +397,7 @@ class DropButton(QAbstractButton):
             self.update()
         return super().event(event)
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -380,6 +424,7 @@ class Divider(QFrame):
         super().__init__()
         self.setFixedHeight(1)
 
+    @paints
     def paintEvent(self, event) -> None:
         QPainter(self).fillRect(self.rect(), QColor(theme.colors.divider))
 
@@ -396,6 +441,7 @@ class Switch(QAbstractButton):
     def sizeHint(self) -> QSize:
         return QSize(36 + self.fontMetrics().horizontalAdvance(self.text()) + 4, 22)
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -428,6 +474,7 @@ class _Grip(QWidget):
         self.setVisible(self._handle.isVisible())
         self.raise_()
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -458,6 +505,7 @@ class Handle(QSplitterHandle):
             QTimer.singleShot(0, self._grip.follow)
         return super().event(event)
 
+    @paints
     def paintEvent(self, event) -> None:
         QPainter(self).fillRect(self.rect(), QColor(self.color))
 
@@ -510,7 +558,8 @@ class Dialog(QWidget):
 
         self.card = QFrame(self)
         self.card.setObjectName("card")
-        self.card.setFixedWidth(width)
+        self._width = width
+        self._header: QFrame | None = None
         self.card.setAccessibleName(title)
         shadow(self.card, 40, 14)
         layout = QVBoxLayout(self.card)
@@ -531,11 +580,20 @@ class Dialog(QWidget):
             row.addWidget(label(title, wrap=False), 1)
             row.addWidget(IconButton("cross", tr("close"), self.reject))
             layout.addWidget(header)
+            self._header = header
 
-        self.body = QVBoxLayout()
+        # small windows can be too small for a dialog
+        content = QWidget()
+        self.body = QVBoxLayout(content)
         self.body.setContentsMargins(16, 16, 16, 16)
         self.body.setSpacing(8)
-        layout.addLayout(self.body)
+        self._scrolled = content
+        self._area = scrollable(content)
+        layout.addWidget(self._area, 1)
+        # stays visible while the rest scrolls
+        self._footer = QVBoxLayout()
+        self._footer.setContentsMargins(16, 0, 16, 16)
+        layout.addLayout(self._footer)
 
         window.installEventFilter(self)
 
@@ -545,7 +603,7 @@ class Dialog(QWidget):
         row.addStretch()
         for b in buttons:
             row.addWidget(b)
-        self.body.addLayout(row)
+        self._footer.addLayout(row)
 
     def popup(self) -> None:
         self.setGeometry(self.parentWidget().rect())
@@ -589,7 +647,8 @@ class Dialog(QWidget):
         return bool(question.exec())
 
     def reject(self) -> None:
-        if self.confirm_discard():
+        # it can be closed by something else while the question is there
+        if self.confirm_discard() and isValid(self):
             self._close(None)
 
     def close_now(self) -> None:
@@ -614,15 +673,15 @@ class Dialog(QWidget):
         self.close()
 
     def _place(self) -> None:
-        self.card.layout().activate()
-        width = self.card.width()
-        height = self.card.layout().heightForWidth(width)
-        height = (
-            max(height, self.card.layout().minimumSize().height())
-            if height > 0
-            else self.card.sizeHint().height()
-        )
-        height = min(height, self.height() - 20)
+        width = min(self._width, max(240, self.width() - 20))
+        self.body.activate()
+        inner = self._scrolled.minimumSizeHint().width()
+        height = self.body.heightForWidth(max(width, inner)) if self.body.hasHeightForWidth() else -1
+        height = max(height, self.body.minimumSize().height())
+        if inner > width:
+            height += self._area.horizontalScrollBar().sizeHint().height()
+        around = self._footer.sizeHint().height() + (self._header.height() if self._header else 0)
+        height = min(height + around, self.height() - 20)
         self.card.setGeometry(
             (self.width() - width) // 2, max(10, (self.height() - height) // 2), width, height
         )
@@ -646,6 +705,7 @@ class Dialog(QWidget):
             self.refresh()
         return super().event(event)
 
+    @paints
     def paintEvent(self, event) -> None:
         QPainter(self).fillRect(self.rect(), alpha("#111418", 0.7))
 
@@ -677,13 +737,13 @@ class Dialog(QWidget):
 class Popover(QFrame):
     """A small message next to the thing that was clicked."""
 
-    def __init__(self, anchor: QWidget, text: str):
+    def __init__(self, anchor: QWidget, text: str, rich: bool = False):
         super().__init__(anchor.window())
         self.setObjectName("popover")
         shadow(self, 16, 3)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
-        content = label(text, wrap=False)
+        content = label(text, wrap=False, rich=rich)
         content.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         layout.addWidget(content)
         self.adjustSize()
@@ -714,6 +774,10 @@ class Popover(QFrame):
             self.dismiss()
             return True
         return False
+
+
+MAX_TOASTS = 4
+MAX_TEXT = 1500
 
 
 class Toast(QFrame):
@@ -748,15 +812,16 @@ class Toast(QFrame):
         self._timer = QTimer(self, singleShot=True)
         self._timer.timeout.connect(self.dismiss)
 
-    def add_text(self, *texts: str) -> None:
+    def add_text(self, *texts: str, rich: bool = False) -> None:
         for text in texts:
-            widget = label(text)
+            widget = label(text if rich else text[:MAX_TEXT], rich=rich)
             widget.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
             self.content.addWidget(widget)
 
     def add_code(self, text: str) -> None:
-        widget = QLabel(text)
+        widget = QLabel()
         widget.setTextFormat(Qt.TextFormat.PlainText)
+        widget.setText(text[:MAX_TEXT])
         widget.setWordWrap(True)
         widget.setFont(theme.code_font)
         widget.setStyleSheet(f"font-family: '{theme.code_font.family()}'; font-size: 14px;")
@@ -786,6 +851,7 @@ class Toast(QFrame):
     def dismiss(self) -> None:
         self.closed.emit(self.key)
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -817,6 +883,8 @@ class Toaster(QWidget):
         toast.closed.connect(self.dismiss)
         toast.close_after(timeout)
         self._toasts[key] = toast
+        for oldest in list(self._toasts)[:-MAX_TOASTS]:
+            self.dismiss(oldest)
         toast.show()
         self._place()
 
@@ -853,7 +921,10 @@ class Toaster(QWidget):
             y += height + 12
         # cover no more than necessary, since clicks don't go through
         self.setGeometry(
-            (self.parentWidget().width() - widest) // 2 - margin, 0, widest + 2 * margin, y + margin
+            (self.parentWidget().width() - widest) // 2 - margin,
+            0,
+            widest + 2 * margin,
+            min(y + margin, self.parentWidget().height()),
         )
         self.show()
         self.raise_()
@@ -926,8 +997,7 @@ class FileNameField(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
         layout.addWidget(label(tr("explorer/fileNameFormGroup.label"), "heading"))
-        self._help = label("", "help")
-        self._help.setOpenExternalLinks(False)
+        self._help = label("", "help", rich=True)
         self._help.linkActivated.connect(lambda _: self._fix())
         layout.addWidget(self._help)
         self.input = QLineEdit(name)

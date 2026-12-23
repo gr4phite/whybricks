@@ -365,6 +365,10 @@ def test_route(window):
     assert [round(s.x, -2) for s in field.map.route.stops] == [700, 900, 700]
     QTest.keyClick(field.map, Qt.Key.Key_Delete)
     assert len(field.map.route.stops) == 2
+    # the field and the buttons stay usable on a laptop
+    window.resize(1280, 720)
+    assert field.map.height() >= 0.7 * field.map.heightForWidth(field.map.width())
+    assert panel.rect().contains(panel._copy_button.geometry())
     panel._turn.click()
     panel._heading.setValue(-90)
 

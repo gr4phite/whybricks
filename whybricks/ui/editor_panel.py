@@ -23,13 +23,15 @@ from whybricks.files import FileStorage
 from whybricks.i18n import tr
 from whybricks.python.completion import CompletionEngine
 from whybricks.python.docs import find_docs
+from whybricks.settings import read_json
 from whybricks.ui.dialogs import TextDialog
 from whybricks.ui.editor import CodeEditor, commands, make_document
 from whybricks.ui.editor_tools import CODE, FILE, CompletionPopup, FindBar, QuickInput, SignaturePopup
 from whybricks.ui.insight import Insight, outline
+from whybricks.ui.paint import paints
 from whybricks.ui.panels import Welcome
 from whybricks.ui.theme import theme
-from whybricks.ui.widgets import IconButton, clear_layout
+from whybricks.ui.widgets import IconButton, clear_layout, plain
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +46,7 @@ class Tab(QAbstractButton):
         self.name = name
         self.active = active
         self.setAccessibleName(name)
-        self.setToolTip(name)
+        self.setToolTip(plain(name))
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -81,6 +83,7 @@ class Tab(QAbstractButton):
             self.update()
         return super().event(event)
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         c = theme.colors
@@ -333,10 +336,7 @@ class EditorPanel(QWidget):
 
     def restore(self) -> None:
         """Opens the files that were open last time."""
-        try:
-            names = json.loads(self._settings.value(self._open_files_key, "[]"))
-        except (ValueError, TypeError):
-            names = []
+        names = [n for n in read_json(self._settings, self._open_files_key, []) if isinstance(n, str)]
         self._can_remember = True
         for name in names:
             if self._storage.exists(name) and self._storage.lock(name):
@@ -591,11 +591,14 @@ class EditorPanel(QWidget):
         states = {n: s for n, s in states.items() if self._storage.exists(n)}
         self._settings.setValue(self._states_key, json.dumps(states))
 
-    def _load_states(self) -> dict:
-        try:
-            return json.loads(self._settings.value(self._states_key, "{}"))
-        except ValueError:
-            return {}
+    def _load_states(self) -> dict[str, dict[str, int]]:
+        states = read_json(self._settings, self._states_key, {})
+        keys = ("position", "anchor", "scroll")
+        return {
+            name: state
+            for name, state in states.items()
+            if isinstance(state, dict) and all(type(state.get(k)) is int for k in keys)
+        }
 
     def shutdown(self) -> None:
         self._remember_state()

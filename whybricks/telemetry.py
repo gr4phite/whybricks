@@ -13,6 +13,7 @@ from PySide6.QtCore import QObject, Signal
 
 MAX_ROWS = 50_000
 MAX_LINE = 500
+MAX_VALUE = 1e12
 # for programs that print a different name each time
 MAX_NAMES = 50
 
@@ -38,8 +39,8 @@ def parse_line(line: str) -> dict[str, float]:
     values = {}
     for name, text in PAIR.findall(line):
         value = float(text == "True") if text in ("True", "False") else float(text)
-        # not a number, so there is nothing to draw
-        if abs(value) < float("inf"):
+        # not a number, or too large to draw
+        if abs(value) <= MAX_VALUE:
             values[name] = value
     return values
 

@@ -10,6 +10,7 @@ NO_DELIMITER = 0xFF
 CODE_OFFSET = 2
 MAX_BLOCK_SIZE = 84
 XOR = 3
+MAX_FRAME = 4096
 
 
 def encode(data: bytes) -> bytes:
@@ -74,5 +75,6 @@ class Decoder:
     def feed(self, data: bytes) -> list[bytes]:
         self._buffer += data
         *frames, rest = bytes(self._buffer).split(bytes([DELIMITER]))
-        self._buffer = bytearray(rest)
+        # something that never ends is not a message
+        self._buffer = bytearray(rest if len(rest) <= MAX_FRAME else b"")
         return [message for frame in frames if (message := decode(frame))]

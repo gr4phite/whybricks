@@ -6,11 +6,16 @@ from collections.abc import Callable
 
 from PySide6.QtCore import QEvent, QPoint, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QKeyEvent, QPainter
-from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QMenu
+from PySide6.QtWidgets import QAbstractScrollArea, QApplication
 
 from whybricks.i18n import tr
+from whybricks.ui.paint import paints
 from whybricks.ui.theme import RED, alpha, icon, theme
+from whybricks.ui.widgets import new_menu
 
+MAX_COUNT = 9999
+MAX_COMBINED = 8
+MAX_OUTPUT = 400_000
 SCROLLBACK = 1000
 
 # default colors of xterm.js
@@ -107,7 +112,8 @@ class Screen:
             cells = self.lines[self.row].cells
             if self.column <= len(cells):
                 previous, style = cells[self.column - 1]
-                cells[self.column - 1] = (previous + char, style)
+                if len(previous) < MAX_COMBINED:
+                    cells[self.column - 1] = (previous + char, style)
                 return
         width = 2 if unicodedata.east_asian_width(char) in "WF" else 1
         if self.column + width > self.columns:
@@ -145,7 +151,8 @@ class Screen:
             return
         if not command or private:
             return
-        values = [int(p) if p else 0 for p in parameters.split(";")]
+        # programs can ask for any number, but nothing needs more than this
+        values = [min(int(p[:9]), MAX_COUNT) if p else 0 for p in parameters.split(";")[:32]]
         n = max(1, values[0])
         column = min(self.column, self.columns - 1)
         cells = self.lines[self.row].cells
@@ -328,6 +335,7 @@ class Terminal(QAbstractScrollArea):
 
         # output can come in faster than it is useful to paint it
         self._output: list[str] = []
+        self._output_size = 0
         self._flush_timer = QTimer(self, singleShot=True, interval=16)
         self._flush_timer.timeout.connect(self.flush)
         self._blink_timer = QTimer(self, interval=500)
@@ -353,12 +361,18 @@ class Terminal(QAbstractScrollArea):
 
     def write(self, text: str) -> None:
         self._output.append(text)
+        self._output_size += len(text)
+        if self._output_size > MAX_OUTPUT:
+            # it comes in faster than anybody can read
+            self._output = ["".join(self._output)[-MAX_OUTPUT // 2 :]]
+            self._output_size = len(self._output[0])
         if not self._flush_timer.isActive():
             self._flush_timer.start()
 
     def flush(self) -> None:
         text = "".join(self._output)
         self._output.clear()
+        self._output_size = 0
         if not text:
             return
         bar = self.verticalScrollBar()
@@ -422,6 +436,7 @@ class Terminal(QAbstractScrollArea):
 
     # painting
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self.viewport())
         c = theme.colors
@@ -657,7 +672,7 @@ class Terminal(QAbstractScrollArea):
         self.viewport().update()
 
     def contextMenuEvent(self, event) -> None:
-        menu = QMenu(self)
+        menu = new_menu(self)
 
         def add(text: str, icon_name: str, action, shortcut: str = "", enabled: bool = True) -> None:
             item = menu.addAction(icon(icon_name), f"{text}\t{shortcut}" if shortcut else text)

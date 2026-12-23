@@ -3,6 +3,7 @@
 That way, credentials, keys, commit signing and hooks work as they do in a terminal.
 """
 
+import hashlib
 import os
 import re
 import shutil
@@ -13,6 +14,15 @@ from pathlib import Path
 LOCAL_TIMEOUT = 60
 # signing a commit or logging in can wait for the user
 SLOW_TIMEOUT = 600
+OTHER_REPOSITORY = {
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_NAMESPACE",
+    "GIT_CONFIG",
+}
 
 
 class GitError(Exception):
@@ -36,13 +46,66 @@ class Status:
     changes: dict[str, str] = field(default_factory=dict)
 
 
+# what is in the settings of a normal repository. Others can run commands, for
+# example core.fsmonitor or filters, and new ones can appear in every version of git.
+HARMLESS = re.compile(
+    r"core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks"
+    r"|autocrlf|eol|safecrlf|quotepath|longpaths|protecthfs|protectntfs|sparsecheckout|sparsecheckoutcone)"
+    r"|remote\..*\.(url|pushurl|fetch|push|tagopt|prune|gh-resolved|mirror)|remote\.pushdefault"
+    r"|branch\..*\.(remote|merge|rebase|pushremote|description|vscode-merge-base|github-pr-owner-number)"
+    r"|user\.(name|email|signingkey)|commit\.gpgsign|tag\.gpgsign|gpg\.format"
+    r"|pull\.(rebase|ff)|push\.(default|autosetupremote)|fetch\.prune|init\.defaultbranch|rerere\.enabled"
+    r"|merge\.(conflictstyle|ff)|rebase\.(autostash|autosquash)|color\..*|extensions\..*|gui\..*"
+    r"|submodule\.active|submodule\..*\.(url|active)|lfs\..*",
+    re.DOTALL,
+)
+
+
+@dataclass(frozen=True)
+class Commands:
+    """What a repository can run on this computer, and a fingerprint of it."""
+
+    names: tuple[str, ...]
+    digest: str
+
+
+def find_commands(folder: Path) -> Commands | None:
+    """Looks for settings and hooks that run something. This does not run any of them."""
+    try:
+        lines = run(folder, "rev-parse", "--git-dir", "--git-common-dir").splitlines()
+    except GitError:
+        return None
+    entries = set(run(folder, "config", "--local", "--includes", "--null", "--list").split("\0"))
+    names, contents = [], []
+    for entry in sorted(filter(None, entries)):
+        name, _, _ = entry.partition("\n")
+        if not HARMLESS.fullmatch(name.lower()):
+            names.append(name)
+            contents.append(entry.encode(errors="surrogateescape"))
+    # work trees can have their own
+    for directory in dict.fromkeys((folder / line).resolve() for line in lines):
+        worktree = directory / "config.worktree"
+        if worktree.exists():
+            names.append("config.worktree")
+            contents.append(worktree.read_bytes())
+        for hook in sorted((directory / "hooks").glob("*")):
+            if hook.suffix != ".sample" and hook.is_file() and os.access(hook, os.X_OK):
+                names.append(f"hooks/{hook.name}")
+                contents.append(hook.read_bytes())
+    if not names:
+        return None
+    return Commands(tuple(names), hashlib.sha256(b"\0".join(contents)).hexdigest())
+
+
 def is_installed() -> bool:
     return shutil.which("git") is not None
 
 
 def run(folder: Path, *arguments: str, timeout: float = LOCAL_TIMEOUT) -> str:
     environment = {
-        **os.environ,
+        # variables from a shell in another repository would make us use that one
+        **{k: v for k, v in os.environ.items() if k not in OTHER_REPOSITORY},
+        "GIT_ALLOW_PROTOCOL": "https:http:ssh:git:file",
         # nobody can answer a question in a terminal that is not there
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_EDITOR": "true",
@@ -62,7 +125,10 @@ def run(folder: Path, *arguments: str, timeout: float = LOCAL_TIMEOUT) -> str:
         raise GitError("git took too long") from e
     if process.returncode:
         output = process.stderr or process.stdout
-        raise GitError(output.decode(errors="replace").strip() or f"git {arguments[0]} failed")
+        text = output.decode(errors="replace").strip()
+        # addresses can have a password in them
+        text = re.sub(r"(\w+://)[^/\s@]+@", r"\1", text)
+        raise GitError(text or f"git {arguments[0]} failed")
     return process.stdout.decode(errors="surrogateescape")
 
 
@@ -126,11 +192,13 @@ def branches(folder: Path) -> list[str]:
 
 def is_valid_branch(name: str) -> bool:
     return subprocess.run(
-        ["git", "check-ref-format", "--branch", name], capture_output=True
+        ["git", "check-ref-format", "--branch", name], capture_output=True, stdin=subprocess.DEVNULL
     ).returncode == 0 and not name.startswith("-")
 
 
 def switch(folder: Path, branch: str) -> None:
+    if branch.startswith("-"):
+        raise GitError(f"invalid branch: {branch}")
     run(folder, "switch", branch)
 
 
@@ -174,4 +242,4 @@ def clone_name(url: str) -> str:
 
 def clone(url: str, folder: Path) -> None:
     folder.parent.mkdir(parents=True, exist_ok=True)
-    run(folder.parent, "clone", "--", url, folder.name, timeout=SLOW_TIMEOUT)
+    run(folder.parent, "clone", "--no-recurse-submodules", "--", url, folder.name, timeout=SLOW_TIMEOUT)

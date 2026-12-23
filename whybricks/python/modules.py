@@ -11,6 +11,8 @@ import mpy_cross_v5
 import mpy_cross_v6
 
 EXTENSION = ".py"
+# what reading a program can raise, also if it is made to be difficult
+CODE_ERRORS = (SyntaxError, ValueError, RecursionError, MemoryError)
 
 
 class FileNameValidation(Enum):
@@ -53,7 +55,7 @@ def find_imported_modules(script: str) -> list[str]:
     """Lists imported modules, or nothing if the script has syntax errors."""
     try:
         tree = ast.parse(script)
-    except (SyntaxError, ValueError):
+    except CODE_ERRORS:
         return []
 
     modules = []

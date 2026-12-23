@@ -16,6 +16,7 @@ from whybricks.wro import Origin, Unit, from_field, to_field
 # places further away than this are too close to the horizon to be useful, in mm
 FAR = 4000
 MIN_POINTS = 4
+MAX_NUMBER = 100_000
 
 Point = tuple[float, float]
 
@@ -155,6 +156,14 @@ class Camera:
             places = [from_field(*p, self.robot, origin) for p in places]
         return find_projection(self.pixels, places)
 
+    @property
+    def is_sane(self) -> bool:
+        """If the numbers can be from a real picture and a real field."""
+        numbers = [*self.lines, *(v for p in (*self.pixels, *self.places) for v in p)]
+        numbers += [self.robot.x, self.robot.y, self.robot.heading or 0]
+        sizes_fit = 0 < self.width <= MAX_NUMBER and 0 < self.height <= MAX_NUMBER
+        return sizes_fit and len(numbers) < 1000 and all(abs(v) <= MAX_NUMBER for v in numbers)
+
     @staticmethod
     def robot_origin(origin: Origin | None) -> Origin:
         return Origin.START_LEFT if origin == Origin.START_LEFT else Origin.START_RIGHT
@@ -273,14 +282,19 @@ def save_camera(path: Path, camera: Camera) -> None:
     path.write_text(json.dumps(data, indent=2) + "\n", "utf-8")
 
 
+def _not_a_number(text: str) -> float:
+    raise ValueError(f"{text} is not a number")
+
+
 def load_camera(path: Path) -> Camera | None:
     """Raises ValueError if the file is not right."""
     try:
-        data = json.loads(path.read_text("utf-8"))
+        # json also has NaN and Infinity, which are no places
+        data = json.loads(path.read_text("utf-8"), parse_constant=_not_a_number)
     except FileNotFoundError:
         return None
     try:
-        return Camera(
+        camera = Camera(
             *map(int, data["size"]),
             tuple((float(p["pixel"][0]), float(p["pixel"][1])) for p in data["points"]),
             tuple((float(p["field"][0]), float(p["field"][1])) for p in data["points"]),
@@ -288,5 +302,8 @@ def load_camera(path: Path) -> Camera | None:
             bool(data["onRobot"]),
             Pose(*map(float, data["robot"])),
         )
-    except (KeyError, TypeError, IndexError, AttributeError) as e:
+        if not camera.is_sane:
+            raise ValueError(path.name)
+        return camera
+    except (KeyError, TypeError, IndexError, AttributeError, OverflowError) as e:
         raise ValueError(path.name) from e

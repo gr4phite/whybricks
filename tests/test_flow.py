@@ -297,9 +297,9 @@ def write_mat(path):
 def test_robot_outside_of_the_field(window):
     window._field_button.click()
     window.telemetry.write("x: 9000 y: 0 heading: 0\n", 0)
-    assert window.field._info.text() == tr("field.lost")
+    assert window.field._info.text() == tr("field.lost", unit="mm")
     window.telemetry.write("x: 100 y: 0 heading: 0\n", 0)
-    assert not window.field._info.isVisible()
+    assert not window.field._info_area.isVisible()
 
 
 def test_missions_with_mistakes(window):

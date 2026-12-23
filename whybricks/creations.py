@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from functools import cache
 
 from whybricks.constants import VENDOR
+from whybricks.python.modules import CODE_ERRORS
 
 # the lights of the SPIKE Prime Hub
 SIZE = 5
@@ -201,7 +202,7 @@ def find_creations(source: str) -> dict[str, Found]:
         name = node.targets[0].id
         try:
             value, is_matrix = _without_matrix(node.value)
-        except (ValueError, TypeError, SyntaxError):
+        except (*CODE_ERRORS, TypeError):
             continue
         creation = None
         if frame := _read_frame(value):

@@ -8,15 +8,16 @@ import time
 import traceback
 import zipfile
 from datetime import datetime
+from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import QByteArray, QSettings, Qt, QTimer
 from PySide6.QtGui import QIcon, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
 from whybricks import desktop
 from whybricks.camera import CODE_MARK, CODE_NAMES, load_camera, save_camera, write_camera_code
-from whybricks.constants import APP_NAME, RESOURCES, URL_BLUETOOTH_HELP
+from whybricks.constants import APP_NAME, RESOURCES, URL_BLUETOOTH_HELP, VENDOR
 from whybricks.creations import (
     Picture,
     find_creations,
@@ -36,6 +37,7 @@ from whybricks.hub.session import HubSession, Link, Runtime, Transport
 from whybricks.i18n import percent, tr
 from whybricks.python.completion import CompletionEngine
 from whybricks.python.modules import (
+    CODE_ERRORS,
     EXTENSION,
     CompileError,
     FileNameValidation,
@@ -44,6 +46,7 @@ from whybricks.python.modules import (
 )
 from whybricks.python.parameters import set_values
 from whybricks.route import Written, find_routes, put_route
+from whybricks.settings import read_bool, read_json, read_number
 from whybricks.telemetry import Telemetry
 from whybricks.ui.camera_dialog import CameraDialog
 from whybricks.ui.creation_dialogs import CreationDialog, PictureDialog, TuneDialog
@@ -100,24 +103,25 @@ class MainWindow(QWidget):
         self._is_new_run = False
         self._can_follow = False
         self._is_test = False
+        # what to run after connecting
+        self._run_next = ""
         self._known_usb: set[usb.UsbHub] | None = None
         self.projects = ProjectMenu(self, settings)
 
         self.setObjectName("window")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setWindowTitle(APP_NAME)
-        self.setMinimumSize(640, 480)
 
         self._build()
         self.toaster = Toaster(self)
         self.installer = Installer(self.session, self.toaster, self)
-        self.git = GitPanel(self, self._storage, self._runner, self.toaster)
+        self.git = GitPanel(self, self._storage, self._runner, self.toaster, settings)
         self.explorer.add_footer(self.git)
         self._connect()
         self._update()
 
         geometry = settings.value("window/geometry")
-        if not (geometry and self.restoreGeometry(geometry)):
+        if not (isinstance(geometry, QByteArray) and self.restoreGeometry(geometry)):
             self.resize(1280, 800)
 
     # layout
@@ -229,15 +233,15 @@ class MainWindow(QWidget):
             (self._outer, "docs", 30),
         ):
             splitter.splitterMoved.connect(lambda *_, s=splitter, n=name: self._save_split(s, n))
-            splitter.share = float(self._settings.value(f"split/{name}", default))
+            splitter.share = read_number(self._settings, f"split/{name}", default, 5, 95)
         panel = self._settings.value("window/sidebar", "settings_panel")
         if panel in ("explorer", "settings_panel", "parameters_panel"):
             self.show_sidebar(panel)
         else:
             self._sidebar.hide()
-        self.terminal.setVisible(self._settings.value("window/terminal", True, bool))
-        self.graph.setVisible(self._settings.value("window/graph", False, bool))
-        self.field.setVisible(self._settings.value("window/field", False, bool))
+        self.terminal.setVisible(read_bool(self._settings, "window/terminal", True))
+        self.graph.setVisible(read_bool(self._settings, "window/graph", False))
+        self.field.setVisible(read_bool(self._settings, "window/field", False))
         self._hide_empty()
 
     def _hide_empty(self) -> None:
@@ -448,6 +452,7 @@ class MainWindow(QWidget):
         self.graph.save_wanted.connect(self.save_telemetry)
         self.session.repl_started.connect(self._focus_terminal)
         self.session.changed.connect(self._update)
+        self.session.changed.connect(self._run_when_connected)
         self.session.alert.connect(self.show_alert)
         self.installer.changed.connect(self._update)
         self.installer.failed.connect(self.show_error)
@@ -505,10 +510,10 @@ class MainWindow(QWidget):
         program = self.main_program or self.editor_panel.active
         run = "toolbar/buttons/run.tooltip."
         self.run_button.set_state(
-            enabled=session.can_run and program is not None,
+            enabled=(session.can_run or self._can_connect) and program is not None,
             tooltip=tr(run + "progress", percent=percent(session.progress))
             if session.progress
-            else tr(run + "action", fileName=program, key="F5")
+            else tr(run + ("connect" if self._can_connect else "action"), fileName=program, key="F5")
             if program
             else tr(run + "none", key="F5"),
             busy=session.runtime == Runtime.LOADING,
@@ -602,6 +607,9 @@ class MainWindow(QWidget):
 
     def run_program(self, name: str = "") -> None:
         name = name or self.main_program or self.editor_panel.active
+        if name and self._can_connect:
+            self._connect_and_run(name)
+            return
         if not name or not self.session.can_run:
             return
         self.toaster.dismiss("mpy.error")
@@ -625,6 +633,30 @@ class MainWindow(QWidget):
             self.show_failure("notifications.editor.failedToOpenFile", OSError(name))
 
     @property
+    def _can_connect(self) -> bool:
+        return self.session.link == Link.DISCONNECTED and not self.installer.busy
+
+    def _connect_and_run(self, name: str) -> None:
+        """Hubs turn off all the time, so this saves a few clicks."""
+        if usb.find_hubs():
+            self._toggle_usb()
+        else:
+            self._toggle_bluetooth()
+        # not if the user changed their mind
+        if self.session.link == Link.CONNECTING:
+            self._run_next = name
+
+    def _run_when_connected(self) -> None:
+        if not self._run_next or self.session.link == Link.CONNECTING:
+            return
+        # a hub that just connected tells a bit later what it is doing
+        if self.session.link == Link.CONNECTED and self.session.runtime == Runtime.UNKNOWN:
+            return
+        name, self._run_next = self._run_next, ""
+        if self.session.can_run and self._storage.exists(name):
+            QTimer.singleShot(0, lambda: self.session.can_run and self.run_program(name))
+
+    @property
     def _tweaks(self) -> bool:
         """If the panel is open."""
         return not self._sidebar.isHidden() and self._sidebar.currentWidget() is self.parameters_panel
@@ -635,11 +667,11 @@ class MainWindow(QWidget):
 
     def _load_values(self) -> None:
         """Changes that were not saved in the program yet are kept for each project."""
-        try:
-            saved = json.loads(self._settings.value(self._values_key, "[]"))
-            values = {(str(file), str(name)): value for file, name, value in saved}
-        except (ValueError, TypeError):
-            values = {}
+        values = {}
+        for entry in read_json(self._settings, self._values_key, []):
+            match entry:
+                case [str(file), str(name), bool() | int() | float() as value]:
+                    values[file, name] = value
         self.parameters_panel.set_values(values)
 
     def _keep_values(self) -> None:
@@ -755,7 +787,7 @@ class MainWindow(QWidget):
             try:
                 found = find_creations(source)
                 used = frozenset(used_names(source))
-            except (SyntaxError, ValueError):
+            except CODE_ERRORS:
                 self.show_text(tr("creation.failed"), "danger", "creation")
                 return
             existing = {n: f for n, f in found.items() if isinstance(f.creation, Picture) == is_picture}
@@ -787,8 +819,8 @@ class MainWindow(QWidget):
             return
         new, creation = result
         call = write_call(new, creation)
-        if not name:
-            # nothing is open, so there is only the clipboard
+        if not name or name != self.editor_panel.active:
+            # nothing is open, or it was deleted meanwhile, so there is only the clipboard
             QApplication.clipboard().setText(f"{write_code(new, creation)}\n")
             self.show_text(tr("creation.copied"), key="creation")
             return
@@ -846,7 +878,9 @@ class MainWindow(QWidget):
 
     def _show_added(self, name: str, file: str, call: str, icon_name: str) -> None:
         toast = Toast(self.toaster, "primary", icon_name)
-        toast.add_text(tr("creation.added", name=name, fileName=file, code=f"<br><code>{call}</code>"))
+        code = f"<br><code>{escape(call)}</code>"
+        text = tr("creation.added", name=escape(name), fileName=escape(file), code=code)
+        toast.add_text(text, rich=True)
         copy = lambda: QApplication.clipboard().setText(call)  # noqa: E731
         toast.add_buttons(("duplicate", tr("creation.copyCall"), copy, True))
         self.toaster.show_toast(toast, "creation", 15000)
@@ -887,12 +921,17 @@ class MainWindow(QWidget):
             code = write_camera_code(camera, self.field.map.origin, self.field.map.unit)
             try:
                 source = self.editor_panel.text
+                if name != self.editor_panel.active:
+                    # it was deleted meanwhile
+                    QApplication.clipboard().setText(f"{code}\n")
+                    self.show_text(tr("creation.copied"), key="creation")
+                    return
                 if CODE_MARK not in source and used_names(source) & set(CODE_NAMES):
                     QApplication.clipboard().setText(f"{code}\n")
                     self.show_text(tr("camera.usedNames", names=", ".join(CODE_NAMES)), "warning", "creation")
                     return
                 text, line = put_code(source, CODE_NAMES, code)
-            except (SyntaxError, ValueError):
+            except CODE_ERRORS:
                 self.show_text(tr("creation.failed"), "danger", "creation")
                 return
             self.editor_panel.replace_text(name, text)
@@ -917,6 +956,9 @@ class MainWindow(QWidget):
             self._show_bluetooth_error(chooser.error)
 
     def restore_firmware(self) -> None:
+        if not (VENDOR / "official" / "prime.bin").exists():
+            self.show_text(tr("settings.firmware.notIncluded"), key="restore")
+            return
         job = FirmwareDialog(self, self._settings, restore=True, busy=self.installer.busy).exec()
         if isinstance(job, RestoreJob):
             self.installer.restore(job)
@@ -969,6 +1011,9 @@ class MainWindow(QWidget):
             self.show_failure("notifications.explorer.failedToCreate", e)
             return
         self.editor_panel.open(name)
+        # the settings are there at first, to install the firmware
+        if self._sidebar.isVisible():
+            self.show_sidebar("explorer")
 
     def rename_file(self, name: str) -> None:
         title = tr("explorer/renameFileDialog.title", fileName=name)
@@ -1021,7 +1066,7 @@ class MainWindow(QWidget):
 
     def archive_files(self) -> None:
         if not self._storage.names():
-            text = tr("explorer/alerts.noFilesToBackup.message", icon="<b>+</b>")
+            text = tr("explorer/alerts.noFilesToBackup.message", icon="+")
             self.show_text(text)
             return
         self.editor_panel.save()
@@ -1056,7 +1101,7 @@ class MainWindow(QWidget):
         with zipfile.ZipFile(io.BytesIO(data)) as file:
             entries = [i for i in file.infolist() if i.filename.endswith(EXTENSION) and not i.is_dir()]
             if not entries:
-                text = tr("explorer/alerts.noPyFiles.message", py="<code>.py</code>", zip="<code>.zip</code>")
+                text = tr("explorer/alerts.noPyFiles.message", py=".py", zip=".zip")
                 self.show_text(text)
             for entry in entries:
                 if entry.file_size > 10_000_000:
@@ -1114,22 +1159,22 @@ class MainWindow(QWidget):
 
     # messages
 
-    def show_text(self, text: str, intent: str = "primary", key: str = "") -> None:
+    def show_text(self, text: str, intent: str = "primary", key: str = "", rich: bool = False) -> None:
         toast = Toast(self.toaster, intent)
-        toast.add_text(text)
+        toast.add_text(text, rich=rich)
         self.toaster.show_toast(toast, key)
 
     def show_failure(self, key: str, error: Exception) -> None:
         logger.error("%s", tr(key), exc_info=error)
-        self.show_text(f"{tr(key)}<br>{str(error).replace('<', '&lt;')}", "danger")
+        self.show_text(f"{tr(key)}\n{error}", "danger")
 
     def show_error(self, error: Exception) -> None:
         logger.error("unexpected error", exc_info=error)
         details = "".join(traceback.format_exception(error))
         toast = Toast(self.toaster, "danger")
         toast.add_text(
-            tr("alerts.message", copyErrorMessage=f"<b>{tr('alerts.copyErrorMessage')}</b>"),
-            (str(error) or type(error).__name__).replace("<", "&lt;"),
+            tr("alerts.message", copyErrorMessage=tr("alerts.copyErrorMessage")),
+            (str(error) or type(error).__name__)[:500],
         )
         copy = lambda: QApplication.clipboard().setText(f"```\n{details}```")  # noqa: E731
         toast.add_buttons(("duplicate", tr("alerts.copyErrorMessage"), copy, False))
@@ -1183,7 +1228,7 @@ class MainWindow(QWidget):
                 buttons.append(connection_help)
             case "connection_lost":
                 intent = "warning"
-                texts = [tr(ble_ + "connectionLost.message", hubName=f"<b>{values['hub']}</b>")]
+                texts = [tr(ble_ + "connectionLost.message", hubName=values["hub"])]
                 buttons = [
                     ("refresh", tr(ble_ + "connectionLost.button"), self.session.reconnect_bluetooth, True)
                 ]

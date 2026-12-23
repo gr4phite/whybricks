@@ -1,6 +1,7 @@
 """The parts of the main window around the editor."""
 
 import math
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QMimeData, QModelIndex, QRectF, QSettings, Qt, QTimer, QUrl, Signal
@@ -22,6 +23,8 @@ from whybricks.hub.runner import AsyncRunner, UiCaller
 from whybricks.hub.session import HubSession, Link
 from whybricks.i18n import tr
 from whybricks.python.completion import CompletionEngine, CompletionStatus
+from whybricks.settings import read_bool
+from whybricks.ui.paint import paints
 from whybricks.ui.theme import GREEN, ON_ORANGE, RED, icon, icon_pixmap, paint_icon, theme
 from whybricks.ui.widgets import (
     Divider,
@@ -34,6 +37,7 @@ from whybricks.ui.widgets import (
     button,
     clear_layout,
     label,
+    new_menu,
     open_url,
     scrollable,
 )
@@ -81,7 +85,7 @@ class FileItem(QWidget):
     def contextMenuEvent(self, event) -> None:
         self.setFocus()
         is_main = self.name == self._explorer.main
-        menu = QMenu(self)
+        menu = new_menu(self)
 
         def add(key: str, icon_name: str, action, shortcut: str = "") -> None:
             text = tr(f"explorer.menu.{key}")
@@ -116,6 +120,7 @@ class FileItem(QWidget):
             QTimer.singleShot(0, self._update_buttons)
         return super().event(event)
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -349,7 +354,7 @@ class Settings(QWidget):
         self.check = Switch(tr("settings.editor.check"))
         self.hints = Switch(tr("settings.editor.hints"))
         for name, switch in (("check", self.check), ("hints", self.hints)):
-            switch.setChecked(settings.value(f"editor/{name}", True, bool))
+            switch.setChecked(read_bool(settings, f"editor/{name}", True))
             switch.toggled.connect(self._change_editor)
             layout.addSpacing(4)
             layout.addWidget(switch)
@@ -414,6 +419,7 @@ class Battery(QWidget):
         self.setToolTip(tr("status-bar.battery.title"))
         self.setAccessibleName(tr("status-bar.battery.title"))
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -495,12 +501,12 @@ class StatusBar(QWidget):
         rows = "".join(
             f"<tr><td><b>{tr(f'status-bar.hubInfo.{key}')}</b>&nbsp;&nbsp;</td><td>{value}</td></tr>"
             for key, value in (
-                ("connectedTo", info.name.replace("<", "&lt;")),
+                ("connectedTo", escape(info.name)),
                 ("hubType", info.hub_type),
-                ("firmware", f"v{info.firmware}"),
+                ("firmware", escape(f"v{info.firmware}")),
             )
         )
-        Popover(self._hub, f"<table>{rows}</table>").popup()
+        Popover(self._hub, f"<table>{rows}</table>", rich=True).popup()
 
     def _show_battery(self) -> None:
         state = "low" if self._session.low_battery else "ok"
@@ -557,6 +563,7 @@ class Welcome(QWidget):
         self._speed += math.degrees(0.1) * (1 if event.angleDelta().y() > 0 else -1)
         self._timer.start() if abs(self._speed) > 0.01 else self._timer.stop()
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -593,10 +600,9 @@ class Docs(QFrame):
         self._search.setClearButtonEnabled(True)
         self._search.setFixedWidth(150)
         self._search.returnPressed.connect(self._find_next)
-        self._message = label("", "muted")
+        self._message = label("", "muted", rich=True)
         self._message.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._message.setMargin(20)
-        self._message.setOpenExternalLinks(False)
         self._message.linkActivated.connect(lambda _: self._download())
         row = QHBoxLayout()
         row.setContentsMargins(4, 4, 4, 4)
@@ -639,7 +645,7 @@ class Docs(QFrame):
         self.make_menu().exec(self._choice.mapToGlobal(self._choice.rect().bottomLeft()))
 
     def make_menu(self) -> QMenu:
-        menu = QMenu(self)
+        menu = new_menu(self)
         group = QActionGroup(menu)
 
         def add(name: str, text: str) -> None:
@@ -759,9 +765,12 @@ class Docs(QFrame):
         class Page(QWebEnginePage):
             def acceptNavigationRequest(self, url: QUrl, kind, is_main_frame: bool) -> bool:
                 if url.scheme() in ("http", "https"):
-                    open_url(url.toString())
+                    # a page can't open websites by itself
+                    if kind == QWebEnginePage.NavigationType.NavigationTypeLinkClicked:
+                        open_url(url.toString())
                     return False
-                return True
+                # only the documentation, and no other files
+                return Path(url.toLocalFile()).resolve().is_relative_to((VENDOR / "docs").resolve())
 
             def createWindow(self, kind):
                 page = Page(self)
@@ -801,6 +810,7 @@ class CameraView(QWidget):
 
     def __init__(self, settings: QSettings):
         super().__init__()
+        self.setMinimumSize(120, 90)
         self._settings = settings
         self._camera = None
         self._image = None
@@ -854,7 +864,7 @@ class CameraView(QWidget):
     def _choose(self) -> None:
         from PySide6.QtMultimedia import QMediaDevices
 
-        menu = QMenu(self)
+        menu = new_menu(self)
         group = QActionGroup(menu)
         for device in QMediaDevices.videoInputs():
             action = menu.addAction(device.description())
@@ -869,6 +879,7 @@ class CameraView(QWidget):
         self._settings.setValue("camera/device", device)
         self._start()
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor("black"))

@@ -14,7 +14,7 @@ import re
 import tokenize
 from dataclasses import dataclass, field
 
-from whybricks.python.modules import EXTENSION, find_modules
+from whybricks.python.modules import CODE_ERRORS, EXTENSION, find_modules
 
 # with names, or behind a number
 MARK = re.compile(r"#\s*@param\b[\s:]*(.*)", re.IGNORECASE)
@@ -162,7 +162,7 @@ def _find_in_file(file: str, text: str) -> list[Parameter]:
             if not isinstance(node, ast.AugAssign) and len(targets) == 1 and value is not None:
                 try:
                     number = ast.literal_eval(value)
-                except (ValueError, TypeError, SyntaxError):
+                except (*CODE_ERRORS, TypeError):
                     number = None
                 if isinstance(number, bool | int | float):
                     start = places.find(value.lineno, value.col_offset)
@@ -183,7 +183,7 @@ def find_parameters(files: dict[str, str], program: str) -> list[Parameter]:
     for file, text in find_modules(program, files.get(program, ""), files.get).values():
         try:
             result += _find_in_file(file, text)
-        except (SyntaxError, ValueError):
+        except CODE_ERRORS:
             continue
     return [p for p in result if p.is_marked] or result
 
@@ -195,7 +195,7 @@ def is_readable(files: dict[str, str], program: str | None) -> bool:
     try:
         for _, text in find_modules(program, files.get(program, ""), files.get).values():
             ast.parse(text)
-    except (SyntaxError, ValueError):
+    except CODE_ERRORS:
         return False
     return True
 
@@ -220,7 +220,7 @@ def can_be_live(files: dict[str, str], program: str) -> bool:
     texts = [text for _, text in find_modules(program, files.get(program, ""), files.get).values()]
     try:
         trees = [ast.parse(text) for text in texts]
-    except (SyntaxError, ValueError):
+    except CODE_ERRORS:
         return False
     uses_input = any(re.search(r"\bstdin\b|\binput\s*\(", text) for text in texts)
     return not uses_input and any(_find_wait(node) for tree in trees for node in tree.body)

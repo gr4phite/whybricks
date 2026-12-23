@@ -80,7 +80,11 @@ class FileStorage(QObject):
             ]
             folders.append(root)
             relative = Path(root).relative_to(self.folder)
-            names += [(relative / f).as_posix() for f in files if f.endswith(EXTENSION)]
+            names += [
+                (relative / f).as_posix()
+                for f in files
+                if f.endswith(EXTENSION) and self._is_inside(Path(root) / f)
+            ]
             if len(names) > MAX_FILES or len(folders) > MAX_FILES:
                 logger.warning("too many files, only showing some of them")
                 break
@@ -99,7 +103,20 @@ class FileStorage(QObject):
         # names come from dialogs that validate them, but also from imports
         if Path(name).is_absolute() or ".." in Path(name).parts:
             raise ValueError(f"invalid file name: {name!r}")
-        return self.folder / name
+        return self.own_path(name)
+
+    def own_path(self, name: str) -> Path:
+        """A file in the project. Links could make us write anywhere, so they have to stay inside."""
+        path = self.folder / name
+        if not self._is_inside(path):
+            raise PermissionError(f"{name} is a link to something outside of the project")
+        return path
+
+    def _is_inside(self, path: Path) -> bool:
+        try:
+            return path.resolve().is_relative_to(self.folder)
+        except (OSError, RuntimeError, ValueError):
+            return False
 
     def read(self, name: str) -> str:
         data = self.path(name).read_bytes()
@@ -158,7 +175,8 @@ class FileStorage(QObject):
     def lock(self, name: str) -> bool:
         if name in self._locks:
             return True
-        folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.TempLocation)
+        # other users can write to the folder for temporary files, but not to this one
+        folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.RuntimeLocation)
         key = hashlib.sha256(str(self.path(name).resolve()).encode()).hexdigest()[:16]
         lock = QLockFile(f"{folder}/{APP_ID}-{key}.lock")
         lock.setStaleLockTime(0)

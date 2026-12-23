@@ -1,9 +1,13 @@
 """Names, places and links that are used in several places."""
 
+import sys
 from pathlib import Path
 
 APP_NAME = "Whybricks"
 APP_ID = "whybricks"
+
+# if this is a packaged app, without a Python of its own
+IS_PACKAGED = getattr(sys, "frozen", False)
 
 RESOURCES = Path(__file__).parent / "resources"
 VENDOR = RESOURCES / "vendor"

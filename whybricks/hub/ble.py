@@ -82,8 +82,16 @@ class HubScanner:
         self._hubs: dict[str, FoundHub] = {}
         self._scanner: BleakScanner | None = None
         self._expire_task: asyncio.Task | None = None
+        # stopping has to wait until it started, or it would never stop
+        self._lock = asyncio.Lock()
+        self._is_stopped = False
 
     async def start(self) -> None:
+        async with self._lock:
+            if not self._is_stopped:
+                await self._start()
+
+    async def _start(self) -> None:
         for hub in await _connected_hubs(self._service):
             self._hubs[hub.address] = hub
 
@@ -105,6 +113,11 @@ class HubScanner:
 
     async def stop(self) -> None:
         """Always stop before connecting. Scanning makes connecting unreliable."""
+        self._is_stopped = True
+        async with self._lock:
+            await self._stop()
+
+    async def _stop(self) -> None:
         if self._expire_task:
             self._expire_task.cancel()
             self._expire_task = None
@@ -119,7 +132,7 @@ class HubScanner:
     def _detected(self, device: BLEDevice, adv: AdvertisementData) -> None:
         previous = self._hubs.get(device.address)
         # the name and hub type are in the scan response, which may come later
-        name = adv.local_name or (previous.name if previous else "") or device.name or ""
+        name = pb.clean_name(adv.local_name or (previous.name if previous else "") or device.name or "")
         pnp_data = adv.service_data.get(pb.PNP_ID)
         pnp_id = previous.pnp_id if previous else pb.PnpId()
         if pnp_data and len(pnp_data) >= 7:
@@ -201,7 +214,7 @@ async def turn_on_bluetooth() -> None:
 class BleHubConnection(HubConnection):
     def __init__(self, device: BLEDevice, name: str):
         super().__init__()
-        self.info.name = name or device.name or "Pybricks Hub"
+        self.info.name = pb.clean_name(name or device.name or "") or "Pybricks Hub"
         self._client = BleakClient(
             device, disconnected_callback=lambda _: self._handle_closed(), timeout=CONNECT_TIMEOUT
         )

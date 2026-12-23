@@ -54,8 +54,10 @@ class Route:
                 Stop(float(x), float(y), bool(backwards), None if turn is None else int(turn))
                 for x, y, backwards, turn in data["stops"]
             ]
+            if not all(abs(s.x) < 10_000 and abs(s.y) < 10_000 for s in stops):
+                return None
             return cls(tuple(stops), bool(data["compass"]))
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
             return None
 
     def legs(self, frame: Pose) -> list[Leg]:

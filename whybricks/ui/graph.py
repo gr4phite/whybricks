@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QSizePolicy, QVBoxLa
 
 from whybricks.i18n import tr
 from whybricks.telemetry import Telemetry
+from whybricks.ui.paint import paints
 from whybricks.ui.theme import alpha, theme
 from whybricks.ui.widgets import IconButton, clear_layout, scrollable
 
@@ -52,6 +53,7 @@ class LegendItem(QAbstractButton):
         self.setToolTip(f"{name}\n{tr('graph.legendTooltip')}")
         self.toggled.connect(lambda: on_click())
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         c = theme.colors
@@ -197,6 +199,7 @@ class Plot(QWidget):
 
     # painting
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)

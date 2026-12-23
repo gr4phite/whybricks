@@ -224,6 +224,11 @@ def load_runs(path: Path) -> list[Run]:
     return runs
 
 
+def _no_formula(value: object) -> object:
+    """Spreadsheets run what starts like this, also if it is only a note."""
+    return f"'{value}" if isinstance(value, str) and value[:1] in tuple("=+-@\t\r") and value else value
+
+
 def add_run(path: Path, run: Run) -> None:
     is_new = not path.exists() or not path.stat().st_size
     ends_well = is_new or path.read_bytes().endswith(b"\n")
@@ -233,7 +238,7 @@ def add_run(path: Path, run: Run) -> None:
         writer = csv.writer(file, lineterminator="\n")
         if is_new:
             writer.writerow([f.name for f in fields(Run)])
-        writer.writerow(["" if v is None else v for v in astuple(run)])
+        writer.writerow(["" if v is None else _no_formula(v) for v in astuple(run)])
 
 
 def delete_run(path: Path, run: Run) -> None:

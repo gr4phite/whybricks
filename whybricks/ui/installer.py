@@ -4,7 +4,7 @@ import asyncio
 import logging
 
 from PySide6.QtCore import QObject, QTimer, Signal
-from PySide6.QtWidgets import QProgressBar
+from PySide6.QtWidgets import QLabel, QProgressBar
 
 from whybricks.hub import ble, flash_ble, flash_dfu, flash_ev3, usb
 from whybricks.hub.firmware import OFFICIAL_EV3, OFFICIAL_USB, FirmwareError, FirmwareProblem, Hub
@@ -128,7 +128,7 @@ class Installer(QObject):
             toast.bar.setTextVisible(False)
             toast.bar.setMinimumWidth(320)
             toast.content.addWidget(toast.bar)
-            toast.text = toast.content.itemAt(0).widget()
+            toast.text = toast.findChild(QLabel)
             self._toaster.show_toast(toast, PROGRESS, 0)
         name = "erasing" if action == "erase" else "flashing"
         text = tr(f"firmware/alerts.flashProgress.{name}", percent="" if value is None else percent(value))

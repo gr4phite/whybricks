@@ -14,8 +14,13 @@ from PySide6.QtWidgets import (
 from whybricks.files import FileStorage
 from whybricks.i18n import tr
 from whybricks.route import Route, describe_route
-from whybricks.ui.widgets import DropButton, IconButton, Switch, button, label, scrollable
+from whybricks.settings import read_bool
+from whybricks.ui.widgets import DropButton, IconButton, Switch, button, label, new_menu, scrollable
 from whybricks.ui.wro_dialogs import number_field
+
+LIST_HEIGHT = 168
+# two steps, which is what most stops take
+MIN_LIST_HEIGHT = 56
 
 
 class RoutePanel(QWidget):
@@ -26,6 +31,7 @@ class RoutePanel(QWidget):
     # to look what is in the program now
     routes_wanted = Signal()
     close_wanted = Signal()
+    resized = Signal()
 
     def __init__(self, field_map, storage: FileStorage, settings: QSettings):
         super().__init__()
@@ -34,11 +40,13 @@ class RoutePanel(QWidget):
         self._storage = storage
         self._is_filling = False
         # to go on where it was closed
-        self.last = Route(is_compass=settings.value("wro/compassTurns", False, bool))
+        self.last = Route(is_compass=read_bool(settings, "wro/compassTurns", False))
         self._routes: dict[str, Route] = {}
 
         self._open = DropButton("route", tr("creation.open"), self._show_menu)
         self._open.setText(tr("creation.open"))
+        # the name gets smaller first
+        self._open.setFixedWidth(self._open.fontMetrics().horizontalAdvance(self._open.text()) + 54)
         self._clear = IconButton(
             "trash", tr("route.clear"), lambda: self._show(Route(is_compass=self._is_compass))
         )
@@ -47,15 +55,10 @@ class RoutePanel(QWidget):
         self._list.setRootIsDecorated(False)
         self._list.setHeaderHidden(True)
         self._list.setAccessibleName(tr("route.title"))
-        self._list.setFixedHeight(168)
         # a stop can take several steps
         self._list.setSelectionMode(QTreeWidget.SelectionMode.ContiguousSelection)
         self._list.itemSelectionChanged.connect(self._choose)
         self._help = label(tr("route.help"), "help")
-        self._compass = Switch(tr("route.compass"))
-        self._compass.setChecked(self.last.is_compass)
-        self._compass.setToolTip(tr("route.compassHelp"))
-        self._compass.toggled.connect(self._change_compass)
         # what to do at the selected stop
         self._backwards = Switch(tr("route.backwards"))
         self._backwards.toggled.connect(lambda on: self._change(backwards=on))
@@ -73,8 +76,10 @@ class RoutePanel(QWidget):
 
         top = QHBoxLayout()
         top.setSpacing(0)
-        for widget in (self._open, self._clear, self._close):
-            top.addWidget(widget)
+        top.addWidget(self._open)
+        top.addWidget(self.name, 1)
+        top.addWidget(self._clear)
+        top.addWidget(self._close)
         turn = QHBoxLayout()
         turn.addWidget(self._turn)
         turn.addWidget(self._heading)
@@ -82,29 +87,30 @@ class RoutePanel(QWidget):
         end = QHBoxLayout()
         end.addWidget(self._put_button)
         end.addWidget(self._copy_button, 1)
-        # small windows don't have enough space for everything
+        # small windows don't have enough space for everything, but the buttons are always there
         self._content = QWidget()
+        self._area = scrollable(self._content)
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.addWidget(scrollable(self._content))
+        outer.setContentsMargins(6, 0, 6, 0)
+        outer.setSpacing(6)
+        outer.addLayout(top)
+        outer.addWidget(self._area, 1)
+        outer.addLayout(end)
+        self._bars = (top, end)
         layout = QVBoxLayout(self._content)
-        layout.setContentsMargins(6, 0, 6, 0)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-        layout.addLayout(top)
         layout.addWidget(self._help)
         layout.addWidget(self._list)
         layout.addWidget(self._backwards)
         layout.addLayout(turn)
-        layout.addWidget(self._compass)
-        layout.addWidget(self.name)
-        layout.addLayout(end)
         field_map.route_changed.connect(self._update)
         field_map.start_changed.connect(self._update)
         self._update()
 
     @property
     def _is_compass(self) -> bool:
-        return self._compass.isChecked()
+        return self.last.is_compass
 
     @property
     def _key(self) -> str:
@@ -122,7 +128,7 @@ class RoutePanel(QWidget):
         self._routes = routes
 
     def make_menu(self) -> QMenu:
-        menu = QMenu(self)
+        menu = new_menu(self)
         for name, route in self._routes.items():
             menu.addAction(name).triggered.connect(lambda _, n=name, r=route: self.open_route(n, r))
         if not self._routes:
@@ -150,14 +156,16 @@ class RoutePanel(QWidget):
         if not self._is_filling and self._map.route and self._map.selected >= 0:
             self._map.set_route(self._map.route.change(self._map.selected, **values), self._map.selected)
 
-    def _change_compass(self, on: bool) -> None:
-        if self._is_filling:
-            return
+    def set_compass(self, on: bool) -> None:
+        """Changes if turns say where to turn to, instead of how far."""
         self._settings.setValue("wro/compassTurns", on)
-        if self._map.route is not None:
-            field = self._map
-            route = field.route.with_compass(on, field.frame, field.start_heading)
+        field = self._map
+        route = self.last.with_compass(on, field.frame, field.start_heading)
+        if field.route is not None:
             field.set_route(route, field.selected)
+        else:
+            self.last = route
+            self._settings.setValue(self._key, route.save())
 
     def _update(self) -> None:
         route = self._map.route
@@ -167,8 +175,6 @@ class RoutePanel(QWidget):
             self.last = route
             self._settings.setValue(self._key, route.save())
         self._is_filling = True
-        self._compass.setChecked(route.is_compass)
-        self._compass.update()
         self._list.clear()
         for index, text in self._steps():
             item = QTreeWidgetItem(self._list, [text])
@@ -194,15 +200,49 @@ class RoutePanel(QWidget):
         self._copy_button.setEnabled(bool(stops))
         self._put_button.setEnabled(bool(stops) and bool(self.name.text().strip()))
         self._is_filling = False
-        self._content.layout().activate()
-        self.setMaximumHeight(self._content.sizeHint().height())
+        self._fit_list()
         self.updateGeometry()
+        self.resized.emit()
+
+    def _fit_list(self) -> None:
+        """The list gets smaller before anything has to scroll."""
+        self._list.setFixedHeight(self._wanted_list_height)
+        self._content.layout().activate()
+        missing = self._content.sizeHint().height() - self._area.height()
+        if missing > 0 and self._list.isVisibleTo(self):
+            self._list.setFixedHeight(max(MIN_LIST_HEIGHT, self._wanted_list_height - missing))
+            self._content.layout().activate()
+        if items := self._list.selectedItems():
+            self._list.scrollToItem(items[-1])
+            self._list.scrollToItem(items[0])
+
+    @property
+    def _wanted_list_height(self) -> int:
+        count = self._list.topLevelItemCount()
+        rows = count * self._list.sizeHintForRow(0) if count else 0
+        return min(LIST_HEIGHT, max(MIN_LIST_HEIGHT, rows + 4))
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit_list()
 
     def sizeHint(self) -> QSize:
-        return self._content.sizeHint()
+        """What it takes to show the whole list."""
+        return self._get_size(self._wanted_list_height)
+
+    @property
+    def compact_height(self) -> int:
+        """What it takes to scroll nothing but the list."""
+        return self._get_size(MIN_LIST_HEIGHT).height()
+
+    def _get_size(self, list_height: int) -> QSize:
+        content = self._content.sizeHint()
+        if self._list.isVisibleTo(self):
+            content += QSize(0, list_height - self._list.height())
+        return content + QSize(12, sum(bar.sizeHint().height() + 6 for bar in self._bars))
 
     def minimumSizeHint(self) -> QSize:
-        return QSize(100, 110)
+        return QSize(super().minimumSizeHint().width(), 110)
 
     def _put(self) -> None:
         if self._put_button.isEnabled():

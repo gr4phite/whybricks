@@ -29,12 +29,14 @@ from whybricks.files import FileStorage
 from whybricks.hub.runner import AsyncRunner, UiCaller
 from whybricks.i18n import tr
 from whybricks.route import Route, Stop
+from whybricks.settings import read_bool
 from whybricks.telemetry import Telemetry
 from whybricks.track import ROBOT, TRAIL_STEP, Pose, Track
 from whybricks.ui import sounds
+from whybricks.ui.paint import paints
 from whybricks.ui.route_panel import RoutePanel
 from whybricks.ui.theme import ON_ORANGE, ORANGE, RED, alpha, icon, theme
-from whybricks.ui.widgets import DropButton, IconButton, label
+from whybricks.ui.widgets import DropButton, IconButton, label, new_menu, scrollable
 from whybricks.ui.wro_dialogs import (
     ChecklistDialog,
     MissionScoreDialog,
@@ -76,6 +78,7 @@ MARGIN = 8
 SNAP_DISTANCE = 40
 # the buttons that float above this
 FLOATING_HEIGHT = 46
+INFO_HEIGHT = 76
 BALL_ORANGE = "#ffa024"
 BALL_PURPLE = "#8b3fc7"
 TRAIL = "#d6246e"
@@ -183,6 +186,9 @@ class FieldMap(QWidget):
 
     def sizeHint(self) -> QSize:
         return QSize(480, 240)
+
+    def heightForWidth(self, width: int) -> int:
+        return round((width - 2 * MARGIN) * FIELD_HEIGHT / FIELD_WIDTH) + 2 * MARGIN
 
     def set_background(self, mat: QImage) -> None:
         self.mat = mat
@@ -303,7 +309,7 @@ class FieldMap(QWidget):
         return True
 
     def make_stop_menu(self, index: int) -> QMenu:
-        menu = QMenu(self)
+        menu = new_menu(self)
         stop = self.route.stops[index]
         backwards = menu.addAction(tr("route.backwards"))
         backwards.setCheckable(True)
@@ -351,7 +357,7 @@ class FieldMap(QWidget):
         self.set_start(Pose(self.start.x, self.start.y, turn_to(self.start.heading + angle)))
 
     def make_turn_menu(self) -> QMenu:
-        menu = QMenu(self)
+        menu = new_menu(self)
         for name, angle in (("left", -90), ("right", 90), ("around", 180)):
             action = menu.addAction(tr(f"field.turn.{name}"))
             action.triggered.connect(lambda _, angle=angle: self.turn(angle))
@@ -438,6 +444,7 @@ class FieldMap(QWidget):
             self._background.setDevicePixelRatio(ratio)
         return self._background
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -585,7 +592,7 @@ class Field(QWidget):
         self._game_button = DropButton("flag", tr("field.game"), self._show_games)
         self._score_button = IconButton("tick-circle", tr("field.score"), self.enter_score)
         self._menu_button = IconButton("cog", tr("field.options"), self._show_menu)
-        self._time = label("", wrap=False)
+        self._time = label("", wrap=False, rich=True)
         self._time.setObjectName("clock")
         self._state = label("", "muted")
         self._start_button = IconButton("play", "", self._toggle_clock)
@@ -596,10 +603,10 @@ class Field(QWidget):
         self.route_panel.copy_wanted.connect(self.copy_wanted.emit)
         self.route_panel.routes_wanted.connect(self.routes_wanted.emit)
         self.route_panel.close_wanted.connect(self._toggle_route)
+        self.route_panel.resized.connect(self._fit_route)
         self._draw_button = IconButton("dice", "", self.draw)
-        self._info = label("", "muted")
+        self._info = label("", "muted", rich=True)
         self._info.setContentsMargins(6, 0, 6, 0)
-        self._info.setOpenExternalLinks(False)
         self._info.linkActivated.connect(lambda _: self._retry())
         self._readout = label("", "muted")
         self._readout.setFixedHeight(20)
@@ -624,10 +631,13 @@ class Field(QWidget):
         layout.addLayout(top)
         layout.addLayout(middle)
         layout.addWidget(self._readout)
-        layout.addWidget(self._info)
+        # long texts scroll, so that the field always has its place
+        self._info_area = scrollable(self._info)
+        layout.addWidget(self._info_area)
         layout.addWidget(self.map, 1)
         layout.addWidget(self.route_panel)
         layout.addSpacing(FLOATING_HEIGHT)
+        self._bars = (top, middle)
         theme.changed.connect(self._update_clock)
 
         self.game = Game.TENNIS
@@ -646,10 +656,11 @@ class Field(QWidget):
             values = tuple(float(v) for v in str(self._get(name, "")).split())
         except ValueError:
             return default
-        return values if len(values) == len(default) else default
+        is_right = len(values) == len(default) and all(abs(v) < 10_000 for v in values)
+        return values if is_right else default
 
     def _is_on(self, name: str, default: bool) -> bool:
-        return self._settings.value(f"wro/{name}", default, bool)
+        return read_bool(self._settings, f"wro/{name}", default)
 
     def load(self) -> None:
         """Call this when another project was opened."""
@@ -666,12 +677,12 @@ class Field(QWidget):
 
     @property
     def camera_path(self) -> Path:
-        return self._storage.folder / "camera.json"
+        return self._storage.own_path("camera.json")
 
     def load_camera(self) -> None:
         try:
             self.map.camera = load_camera(self.camera_path) if self._is_on("camera", True) else None
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, RecursionError) as e:
             self.map.camera = None
             self.failed.emit("camera.failed", e)
 
@@ -862,6 +873,32 @@ class Field(QWidget):
         pose = self.map.pose_of(ROBOT)
         return not (-300 < pose.x < FIELD_WIDTH + 300 and -300 < pose.y < FIELD_HEIGHT + 300)
 
+    def _fit_info(self) -> None:
+        text = self._info.text()
+        height = self._info.heightForWidth(max(100, self.width() - 8)) if text else 0
+        self._info_area.setMaximumHeight(min(height, INFO_HEIGHT))
+        # one line, if the window is really small
+        self._info_area.setMinimumHeight(min(height, 20))
+        self._info_area.setVisible(bool(text))
+        self._fit_route()
+
+    def _fit_route(self) -> None:
+        """Nobody can plan on a tiny field, so the panel only gets what the field doesn't need."""
+        panel = self.route_panel
+        if panel.isHidden():
+            return
+        used = sum(bar.sizeHint().height() + 4 for bar in self._bars) + self._readout.height() + 16
+        used += FLOATING_HEIGHT + (0 if self._info_area.isHidden() else self._info_area.maximumHeight() + 4)
+        field = self.map.heightForWidth(self.width() - 8)
+        free = self.height() - used - field
+        # a bit smaller is fine, if that's enough to not have to scroll
+        free = max(free, min(panel.compact_height, free + field // 5))
+        panel.setMaximumHeight(max(panel.minimumSizeHint().height(), min(panel.sizeHint().height(), free)))
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit_info()
+
     def _retry(self) -> None:
         self._needs_mat, self._mat_failed = True, False
         self._load_mat()
@@ -887,7 +924,7 @@ class Field(QWidget):
             text = f'{tr("field.empty")}<br><code>print("x:", x, "y:", y, "heading:", heading)</code>'
         if text != self._info.text():
             self._info.setText(text)
-            self._info.setVisible(bool(text))
+            self._fit_info()
         self._update_readout()
 
     def _update_readout(self) -> None:
@@ -924,6 +961,7 @@ class Field(QWidget):
         is_on = self.map.route is None
         self.route_panel.setVisible(is_on)
         self.map.set_route(self.route_panel.last if is_on else None)
+        self._fit_route()
         name = "route.stop" if is_on else "route.start"
         self._route_button.setToolTip(tr(name))
         self._route_button.setAccessibleName(tr(name))
@@ -937,7 +975,7 @@ class Field(QWidget):
         self.make_game_menu().exec(self._game_button.mapToGlobal(self._game_button.rect().bottomLeft()))
 
     def make_game_menu(self) -> QMenu:
-        menu = QMenu(self._window)
+        menu = new_menu(self._window)
         group = QActionGroup(menu)
         for game in Game:
             action = menu.addAction(tr(f"field.game.{game.value}"))
@@ -952,7 +990,7 @@ class Field(QWidget):
         self.make_menu().exec(self._menu_button.mapToGlobal(self._menu_button.rect().bottomLeft()))
 
     def make_menu(self) -> QMenu:
-        menu = QMenu(self._window)
+        menu = new_menu(self._window)
 
         def add(key: str, on_click: Callable[[], None]) -> None:
             menu.addAction(tr(key)).triggered.connect(lambda: on_click())
@@ -985,6 +1023,12 @@ class Field(QWidget):
             action.setChecked(origin == self.map.origin)
             group.addAction(action)
             action.triggered.connect(lambda _, origin=origin: self.set_origin(origin))
+        action = menu.addAction(tr("route.compass"))
+        action.setCheckable(True)
+        action.setChecked(self.route_panel.last.is_compass)
+        action.setToolTip(tr("route.compassHelp"))
+        action.toggled.connect(self.route_panel.set_compass)
+        menu.setToolTipsVisible(True)
         menu.addSeparator()
         add("camera.menu", self.camera_wanted.emit)
         action = menu.addAction(tr("camera.show"))
@@ -1029,11 +1073,11 @@ class Field(QWidget):
 
     @property
     def _sheet_path(self) -> Path:
-        return self._storage.folder / "missions.txt"
+        return self._storage.own_path("missions.txt")
 
     @property
     def _runs_path(self) -> Path:
-        return self._storage.folder / "runs.csv"
+        return self._storage.own_path("runs.csv")
 
     def _read_sheet(self) -> str:
         try:

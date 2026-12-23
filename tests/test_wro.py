@@ -188,7 +188,7 @@ def test_rules_of_the_newest_season(tmp_path, monkeypatch):
         def today(cls):
             return cls(2027, 1, 20)
 
-    monkeypatch.setattr(rules.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(rules.OPENER, "open", urlopen)
     monkeypatch.setattr(rules, "date", Date)
     assert rules.season() is None and rules.find("x") is None
 

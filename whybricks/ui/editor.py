@@ -26,7 +26,6 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
-    QMenu,
     QPlainTextDocumentLayout,
     QPlainTextEdit,
     QTextEdit,
@@ -35,7 +34,9 @@ from PySide6.QtWidgets import (
 
 from whybricks.i18n import tr
 from whybricks.ui.highlighter import PythonHighlighter, code_colors, is_code
+from whybricks.ui.paint import paints
 from whybricks.ui.theme import RED, YELLOW, icon, paint_icon, theme
+from whybricks.ui.widgets import new_menu
 
 INDENT = "    "
 # seconds between two presses of the shift key
@@ -85,6 +86,7 @@ class Gutter(QWidget):
         self.hovered = False
         self.update()
 
+    @paints
     def paintEvent(self, event) -> None:
         self._editor.paint_gutter(event)
 
@@ -168,6 +170,8 @@ class CodeEditor(QPlainTextEdit):
         self._cursors.clear()
         self._find_matches.clear()
         self._link = None
+        # Qt never finishes if the cursor is far below what is visible
+        self.verticalScrollBar().setValue(0)
         self.setDocument(document or self._empty_document)
         self._apply_font()
         self._update_margins()
@@ -773,7 +777,7 @@ class CodeEditor(QPlainTextEdit):
     def contextMenuEvent(self, event) -> None:
         if self.document() is self._empty_document:
             return
-        menu = QMenu(self)
+        menu = new_menu(self)
         menu.setAccessibleName(tr("editor.contextMenu.label"))
         document = self.document()
 
@@ -936,6 +940,7 @@ class CodeEditor(QPlainTextEdit):
                 box = QRectF(width - 21, area.center().y() - 7, 14, 14)
                 paint_icon(painter, name, box, colors["gutter_active" if folded else "gutter"])
 
+    @paints
     def paintEvent(self, event) -> None:
         colors = code_colors()
         metrics = QFontMetricsF(self.font())

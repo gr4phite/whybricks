@@ -134,7 +134,7 @@ class UsbHubConnection(HubConnection):
         except TimeoutError as e:
             raise NotPybricksError(self._hub.port) from e
         info.firmware = (await self._read(pb.FIRMWARE_REVISION)).decode()
-        info.name = (await self._read(pb.DEVICE_NAME)).decode() or "Pybricks Hub"
+        info.name = pb.clean_name((await self._read(pb.DEVICE_NAME)).decode()) or "Pybricks Hub"
         info.pnp_id = pb.PnpId.decode(await self._read(pb.PNP_ID))
         info.hub_type = info.pnp_id.hub_type or self._hub.hub_type
         info.set_capabilities(await self._read(pb.PYBRICKS_CAPABILITIES))

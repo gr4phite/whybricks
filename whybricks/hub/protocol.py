@@ -63,6 +63,11 @@ class ErrorCode(IntEnum):
 
 PROGRAM_ID_REPL = 0x80
 
+# what Bluetooth allows for one message
+MIN_WRITE_SIZE = 20
+MAX_WRITE_SIZE = 512
+MAX_NAME = 64
+
 
 class FileFormat(Enum):
     MPY5 = "mpy5"
@@ -135,6 +140,11 @@ def parse_status_report(event: bytes) -> tuple[int, int]:
     return flags, event[6] if len(event) > 6 else 0
 
 
+def clean_name(name: str) -> str:
+    """Names of hubs come from whoever is in range, so they get no control characters."""
+    return "".join(c for c in name if c.isprintable())[:MAX_NAME].strip()
+
+
 def parse_version(version: str) -> tuple[int, int, int]:
     parts = [int(p) for p in version.split(".")[:3]]
     return tuple(parts + [0] * (3 - len(parts)))
@@ -193,7 +203,9 @@ class HubInfo:
     file_format: FileFormat | None = None
 
     def set_capabilities(self, data: bytes) -> None:
-        self.max_write_size, flags, self.max_program_size = struct.unpack_from("<HII", data)
+        size, flags, self.max_program_size = struct.unpack_from("<HII", data)
+        # nonsense here would make us send nothing at all, forever
+        self.max_write_size = min(max(size, MIN_WRITE_SIZE), MAX_WRITE_SIZE)
         self.has_repl = bool(flags & Capability.HAS_REPL)
         self.file_format = FileFormat.MULTI_MPY6 if flags & Capability.MULTI_MPY6 else None
 

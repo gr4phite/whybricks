@@ -1,17 +1,19 @@
 """The row below the file list with the branch, commit, pull and push."""
 
 import asyncio
+import json
 import logging
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QTimer, Signal
+from PySide6.QtCore import QSettings, QTimer, Signal
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLineEdit, QMenu, QVBoxLayout, QWidget
 
 from whybricks import git
 from whybricks.files import FileStorage, projects_folder
 from whybricks.hub.runner import AsyncRunner, UiCaller
 from whybricks.i18n import tr
+from whybricks.settings import read_json
 from whybricks.ui.dialogs import TextDialog
 from whybricks.ui.theme import icon
 from whybricks.ui.widgets import (
@@ -25,6 +27,7 @@ from whybricks.ui.widgets import (
     Toaster,
     button,
     label,
+    new_menu,
     scrollable,
 )
 
@@ -76,18 +79,44 @@ class CommitDialog(Dialog):
             self.accept((self.message.text().strip(), self.paths))
 
 
+class TrustDialog(Dialog):
+    """Asks if a repository from somebody else may run its commands."""
+
+    def __init__(self, window: QWidget, commands: git.Commands):
+        super().__init__(window, tr("git.trust.title"), "warning-sign", 480)
+        self.body.addWidget(label(tr("git.trust.text")))
+        names = [n if len(n) < 80 else f"{n[:80]}…" for n in commands.names[:12]]
+        self.body.addWidget(label("\n".join(names), "callout"))
+        self.body.addWidget(label(tr("git.trust.help"), "help"))
+        self._keep = button(tr("git.trust.keep"), self.reject, "primary")
+        self.add_buttons(button(tr("git.trust.allow"), self.accept, "danger"), self._keep)
+
+    def focus_first(self) -> None:
+        self._keep.setFocus()
+
+
 class GitPanel(QWidget):
     changes_updated = Signal(dict)
     # files have to be on disk before git looks at them
     save_wanted = Signal()
     cloned = Signal(Path)
 
-    def __init__(self, window: QWidget, storage: FileStorage, runner: AsyncRunner, toaster: Toaster):
+    def __init__(
+        self,
+        window: QWidget,
+        storage: FileStorage,
+        runner: AsyncRunner,
+        toaster: Toaster,
+        settings: QSettings,
+    ):
         super().__init__()
         self._window = window
         self._storage = storage
         self._runner = runner
         self._toaster = toaster
+        self._settings = settings
+        # what the repository would run, if the user did not allow it yet
+        self.blocked: git.Commands | None = None
         self._ui = UiCaller(self)
         self.status: git.Status | None = None
         self.busy = False
@@ -100,11 +129,13 @@ class GitPanel(QWidget):
         row.setSpacing(0)
         self.init_button = MenuButton("git-repo", tr("git.init"), self.init)
         self.branch_button = DropButton("git-branch", tr("git.switch"), self._show_branches)
+        self.trust_button = MenuButton("warning-sign", tr("git.blocked"), self.ask_trust)
         self._spinner = Spinner(16)
         self.commit_button = IconButton("git-commit", tr("git.commit"), self.commit)
         self.pull_button = IconButton("arrow-down", tr("git.pull"), self.pull)
         self.push_button = IconButton("arrow-up", tr("git.push"), self.push)
         row.addWidget(self.init_button)
+        row.addWidget(self.trust_button)
         row.addWidget(self.branch_button, 1)
         row.addWidget(self._spinner)
         for b in (self.commit_button, self.pull_button, self.push_button):
@@ -134,10 +165,29 @@ class GitPanel(QWidget):
                 return
             if error:
                 logger.warning("no git status: %s", error)
-            self.status = result
+            self.status, self.blocked = result or (None, None)
             self._update()
 
-        self._run(lambda: git.status(folder), done)
+        trusted = self._trusted()
+
+        def look() -> tuple[git.Status | None, git.Commands | None]:
+            # even asking for the status can run something
+            commands = git.find_commands(folder)
+            if commands and trusted.get(str(folder)) != commands.digest:
+                return None, commands
+            return git.status(folder), None
+
+        self._run(look, done)
+
+    def _trusted(self) -> dict[str, str]:
+        return read_json(self._settings, "git/trusted", {})
+
+    def ask_trust(self) -> None:
+        """Lets the user decide about a repository that can run commands."""
+        if self.blocked and TrustDialog(self._window, self.blocked).exec():
+            trusted = self._trusted() | {str(self._storage.folder): self.blocked.digest}
+            self._settings.setValue("git/trusted", json.dumps(trusted))
+            self._refresh()
 
     def _run(self, function: Callable[[], object], done: Callable[[object, Exception | None], None]) -> None:
         async def run() -> None:
@@ -152,7 +202,8 @@ class GitPanel(QWidget):
 
     def _update(self) -> None:
         status = self.status
-        self.init_button.setVisible(status is None)
+        self.init_button.setVisible(status is None and not self.blocked)
+        self.trust_button.setVisible(self.blocked is not None)
         self.init_button.setEnabled(not self.busy)
         self._spinner.setVisible(self.busy)
         for b in (self.branch_button, self.commit_button, self.pull_button, self.push_button):
@@ -240,7 +291,7 @@ class GitPanel(QWidget):
         self.make_branch_menu().exec(self.branch_button.mapToGlobal(self.branch_button.rect().topLeft()))
 
     def make_branch_menu(self) -> QMenu:
-        menu = QMenu(self._window)
+        menu = new_menu(self._window)
         try:
             names = git.branches(self._storage.folder)
         except git.GitError as e:

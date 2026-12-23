@@ -28,9 +28,10 @@ from whybricks.creations import (
     key_name,
 )
 from whybricks.i18n import tr
+from whybricks.ui.paint import paints
 from whybricks.ui.sounds import TunePlayer
 from whybricks.ui.theme import ON_ORANGE, ORANGE, alpha, theme
-from whybricks.ui.widgets import Dialog, DropButton, IconButton, button, label
+from whybricks.ui.widgets import Dialog, DropButton, IconButton, button, label, new_menu
 from whybricks.ui.wro_dialogs import number_field
 
 LEVELS = (0, 25, 50, 75, 100)
@@ -122,6 +123,7 @@ class LightGrid(QWidget):
         else:
             super().keyPressEvent(event)
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         paint_frame(painter, QRectF(self.rect()), self.frame)
@@ -160,6 +162,7 @@ class Swatches(QWidget):
         else:
             super().keyPressEvent(event)
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         for i, level in enumerate(LEVELS):
@@ -190,6 +193,7 @@ class FrameStrip(QWidget):
     def mousePressEvent(self, event) -> None:
         self.chosen.emit(min(int(event.position().x() // 48), len(self.frames) - 1))
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         for i, frame in enumerate(self.frames):
@@ -279,7 +283,7 @@ class CreationDialog(Dialog):
         self.make_menu().exec(self._open.mapToGlobal(self._open.rect().bottomLeft()))
 
     def make_menu(self) -> QMenu:
-        menu = QMenu(self)
+        menu = new_menu(self)
         for name in self._existing:
             menu.addAction(name).triggered.connect(lambda _, name=name: self.open_existing(name))
         if self._existing:
@@ -501,6 +505,7 @@ class NoteGrid(QWidget):
     def mouseReleaseEvent(self, event) -> None:
         self._drawing = None
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         c = theme.colors

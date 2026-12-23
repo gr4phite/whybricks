@@ -26,6 +26,7 @@ from whybricks.hub import usb
 from whybricks.hub.firmware import Firmware, FirmwareError, Hub
 from whybricks.i18n import tr
 from whybricks.ui.dialogs import LinuxDialog, needs_usb_rules
+from whybricks.ui.paint import paints
 from whybricks.ui.theme import RED, icon, theme
 from whybricks.ui.widgets import Dialog, HubPicker, bold, button, clear_layout, label, paint_icon, scrollable
 
@@ -107,6 +108,7 @@ class Video(QWidget):
     def hideEvent(self, event) -> None:
         self._player.pause()
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
@@ -152,7 +154,7 @@ class Instructions(QWidget):
             layout.addWidget(label(tr(STEPS + title), "heading"))
             for step, text in steps:
                 number += 1
-                widget = label(f"{number}. {text}")
+                widget = label(f"{number}. {text}", rich=True)
                 widget.setContentsMargins(16, 0, 0, 0)
                 layout.addWidget(widget)
                 self._steps.append((step, f"{number}. {text}", widget))
@@ -216,8 +218,9 @@ class Instructions(QWidget):
 def rules_callout(dialog: Dialog) -> QWidget:
     link = f'<a href="rules" style="color: {theme.colors.accent}">'
     link += tr("firmware/bootloaderInstructions.warning.linux.instructions") + "</a>"
-    result = label(tr("firmware/bootloaderInstructions.warning.linux.message", instructions=link), "callout")
-    result.setOpenExternalLinks(False)
+    result = label(
+        tr("firmware/bootloaderInstructions.warning.linux.message", instructions=link), "callout", rich=True
+    )
     result.linkActivated.connect(lambda _: LinuxDialog(dialog.parentWidget()).popup())
     return result
 
@@ -236,6 +239,7 @@ class _Step(QFrame):
         if self.available:
             self._on_click()
 
+    @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -530,7 +534,7 @@ class FirmwareDialog(Dialog):
             ),
             1,
         ):
-            self._add(label(f"{i}. {text}")).setContentsMargins(16, 0, 0, 0)
+            self._add(label(f"{i}. {text}", rich=True)).setContentsMargins(16, 0, 0, 0)
         if needs_usb_rules():
             self._add(rules_callout(self))
         status = label("")

@@ -4,9 +4,12 @@ The keys and texts follow Pybricks Code so that both apps use the same names.
 """
 
 import json
+import re
 from functools import cache
 
 from whybricks.constants import RESOURCES
+
+PLACEHOLDER = re.compile(r"\{(\w+)\}")
 
 
 @cache
@@ -15,10 +18,8 @@ def _strings() -> dict[str, str]:
 
 
 def tr(key: str, /, **values: object) -> str:
-    text = _strings()[key]
-    for name, value in values.items():
-        text = text.replace(f"{{{name}}}", str(value))
-    return text
+    # in one go, because a value can look like the name of another one
+    return PLACEHOLDER.sub(lambda m: str(values.get(m[1], m[0])), _strings()[key])
 
 
 def percent(value: float) -> str:

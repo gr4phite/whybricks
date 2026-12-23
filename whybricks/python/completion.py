@@ -3,19 +3,29 @@
 import json
 import logging
 import sys
+import time
 from collections.abc import Callable
 from enum import Enum, auto
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Signal
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
 
-from whybricks.constants import VENDOR
+from whybricks.constants import IS_PACKAGED, VENDOR
 
 logger = logging.getLogger(__name__)
 
 
 # with the ones that somebody waits for first
 KINDS = ("complete", "signature", "definition", "usages", "describe", "check", "hints")
+
+
+# next to the packaged app
+WORKER = "whybricks-worker"
+# ms for one answer
+MAX_TIME = 20_000
+# this many crashes in this many seconds mean that it will not get better
+MAX_CRASHES = 3
+CRASH_TIME = 120
 
 
 class CompletionStatus(Enum):
@@ -34,15 +44,17 @@ class CompletionEngine(QObject):
         # where the modules of the user are
         self.folders: list[str] = []
         self._count = 0
-        self._restarts = 0
-        self._busy: tuple[int, str, Callable] | None = None
+        # when it crashed lately
+        self._crashes: list[float] = []
+        self._busy: tuple[dict, str, Callable] | None = None
         # only the latest request of each kind matters
         self._waiting: dict[str, tuple[dict, Callable]] = {}
 
+        # some code can keep it busy forever
+        self._watchdog = QTimer(self, singleShot=True, interval=MAX_TIME)
+        self._watchdog.timeout.connect(self._process_hangs)
         self._process = QProcess(self)
         environment = QProcessEnvironment.systemEnvironment()
-        environment.insert("PYTHONIOENCODING", "utf-8")
-        environment.remove("PYTHONPATH")
         self._process.setProcessEnvironment(environment)
         self._process.readyReadStandardOutput.connect(self._read)
         self._process.readyReadStandardError.connect(self._log)
@@ -51,12 +63,18 @@ class CompletionEngine(QObject):
 
     def start(self) -> None:
         self._set_status(CompletionStatus.LOADING)
-        script = str(Path(__file__).with_name("completion_worker.py"))
-        self._process.start(sys.executable, ["-P", script, str(VENDOR / "jedi")])
+        if IS_PACKAGED:
+            program = Path(sys.executable)
+            program, options = program.with_name(f"{WORKER}{program.suffix}"), []
+        else:
+            script = str(Path(__file__).with_name("completion_worker.py"))
+            program, options = sys.executable, ["-I", "-X", "utf8", script]
+        self._process.start(str(program), [*options, str(VENDOR / "jedi")])
 
     def stop(self) -> None:
         self._process.finished.disconnect(self._finished)
         self._process.errorOccurred.disconnect(self._error)
+        self._watchdog.stop()
         self._process.kill()
         self._process.waitForFinished(1000)
 
@@ -89,17 +107,22 @@ class CompletionEngine(QObject):
             return
         kind = min(self._waiting, key=KINDS.index)
         request, callback = self._waiting.pop(kind)
-        self._busy = (request["id"], kind, callback)
+        self._busy = (request, kind, callback)
+        self._watchdog.start()
         self._process.write(json.dumps(request).encode() + b"\n")
 
     def _read(self) -> None:
         while self._process.canReadLine():
-            message = json.loads(bytes(self._process.readLine()))
+            try:
+                message = json.loads(bytes(self._process.readLine().data()))
+            except ValueError:
+                continue
             if message.get("ready"):
                 self._set_status(CompletionStatus.READY)
-            elif self._busy and message["id"] == self._busy[0]:
+            elif self._busy and message["id"] == self._busy[0]["id"]:
                 _, kind, callback = self._busy
                 self._busy = None
+                self._watchdog.stop()
                 # something newer is on its way
                 if kind not in self._waiting:
                     callback(message["result"])
@@ -109,14 +132,27 @@ class CompletionEngine(QObject):
         text = bytes(self._process.readAllStandardError()).decode(errors="replace").strip()
         logger.warning("completion: %s", text)
 
+    def _process_hangs(self) -> None:
+        logger.warning("completion takes too long: %s", self._busy and self._busy[1])
+        self._process.kill()
+
     def _error(self, error: QProcess.ProcessError) -> None:
         if error == QProcess.ProcessError.FailedToStart:
             self._set_status(CompletionStatus.FAILED)
 
     def _finished(self) -> None:
-        self._busy = None
-        if self.status == CompletionStatus.READY and self._restarts < 3:
-            self._restarts += 1
+        busy, self._busy = self._busy, None
+        self._watchdog.stop()
+        now = time.monotonic()
+        self._crashes = [t for t in self._crashes if now - t < CRASH_TIME]
+        # it leaves by itself, without an error, to start over with less memory
+        if self._process.exitCode() or self._process.exitStatus() == QProcess.ExitStatus.CrashExit:
+            self._crashes.append(now)
+        elif busy:
+            # it was already leaving when this was sent
+            request, kind, callback = busy
+            self._waiting.setdefault(kind, (request, callback))
+        if self.status == CompletionStatus.READY and len(self._crashes) <= MAX_CRASHES:
             self.start()
         else:
             self._set_status(CompletionStatus.FAILED)
