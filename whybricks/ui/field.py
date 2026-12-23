@@ -59,6 +59,7 @@ from whybricks.wro import (
     Run,
     Sheet,
     SheetError,
+    Unit,
     add_run,
     delete_run,
     draw_balls,
@@ -161,6 +162,7 @@ class FieldMap(QWidget):
         self.start_heading = 0.0
         self.robot_size = (200, 200)
         self.origin = Origin.START_RIGHT
+        self.unit = Unit.MM
         self._camera: Camera | None = None
         self._projection: Projection | None = None
         # to look back at an earlier moment
@@ -635,6 +637,7 @@ class Field(QWidget):
 
     def load(self) -> None:
         """Call this when another project was opened."""
+        self.map.unit = Unit.CM if self._settings.value("wro/unit", "") == Unit.CM.value else Unit.MM
         try:
             self.game = Game(self._get("game", Game.TENNIS.value))
             self.map.origin = Origin(self._get("origin", Origin.START_RIGHT.value))
@@ -871,18 +874,30 @@ class Field(QWidget):
 
     def _update_readout(self) -> None:
         field = self.map
+        write = field.unit.write
         text = ""
         if field.measured:
             start, end = field.measured
             x, y = end.x() - start.x(), end.y() - start.y()
             angle = turn_to(math.degrees(math.atan2(y, x)) - field.frame.heading)
-            text = tr("field.measured", distance=round(math.hypot(x, y)), heading=round(angle))
+            text = tr(
+                "field.measured",
+                distance=write(math.hypot(x, y)),
+                unit=field.unit.value,
+                heading=round(angle),
+            )
         elif field.mouse:
             x, y = from_field(field.mouse.x(), field.mouse.y(), field.frame, field.origin)
-            text = tr("field.mouse", x=round(x), y=round(y))
+            text = tr("field.mouse", x=write(x), y=write(y), unit=field.unit.value)
         elif ROBOT in self.track.paths:
             pose = self.track.paths[ROBOT].at(field.time)
-            text = tr("field.robot", x=round(pose.x), y=round(pose.y), heading=round(pose.heading or 0))
+            text = tr(
+                "field.robot",
+                x=write(pose.x),
+                y=write(pose.y),
+                unit=field.unit.value,
+                heading=round(pose.heading or 0),
+            )
         self._readout.setText(text)
 
     # route
@@ -936,6 +951,14 @@ class Field(QWidget):
         add_switch("field.sounds", "sounds", True)
         menu.addSeparator()
         add("field.robotSetup", self.set_up_robot)
+        units = menu.addMenu(tr("field.unit"))
+        unit_group = QActionGroup(units)
+        for unit in Unit:
+            action = units.addAction(tr(f"field.unit.{unit.value}"))
+            action.setCheckable(True)
+            action.setChecked(unit == self.map.unit)
+            unit_group.addAction(action)
+            action.triggered.connect(lambda _, unit=unit: self.set_unit(unit))
         origins = menu.addMenu(tr("field.origin"))
         group = QActionGroup(origins)
         for origin in Origin:
@@ -963,11 +986,16 @@ class Field(QWidget):
     def rules_name(self) -> str:
         return self.game.value if self.game.value in rules.RULES else "mission"
 
+    def set_unit(self, unit: Unit) -> None:
+        self.map.unit = unit
+        self._settings.setValue("wro/unit", unit.value)
+        self._update_readout()
+        # the steps have lengths too
+        self.map.route_changed.emit()
+
     def set_origin(self, origin: Origin) -> None:
         self.map.origin = origin
         self._set("origin", origin.value)
-        # the route has positions too
-        self.map.route_changed.emit()
         self.map.update()
 
     def set_up_robot(self) -> None:

@@ -50,6 +50,21 @@ class Game(Enum):
         return 250 if self.is_mission else 200
 
 
+# lengths
+
+
+class Unit(Enum):
+    """How lengths on the field are shown. Programs always print them in mm."""
+
+    MM = "mm"
+    CM = "cm"
+
+    def write(self, length: float) -> str:
+        """Without the unit. The precision is 1 mm in both."""
+        length = round(length)
+        return str(length) if self is Unit.MM else f"{length / 10:g}"
+
+
 # positions
 
 

@@ -4,16 +4,15 @@ import pytest
 
 from whybricks.route import Route, Stop, describe_route, find_routes, put_route
 from whybricks.track import Pose
-from whybricks.wro import Origin
+from whybricks.wro import Unit
 
 FRAME = Pose(100, 200, 0)
-START = Origin.START_RIGHT
 # right, down and then backwards to the left, facing right
 ROUTE = Route((Stop(400, 200), Stop(400, 500, turn=0), Stop(300, 500, backwards=True)))
 
 
-def steps(route, frame=FRAME, heading=0, origin=START):
-    return [text for _, text in describe_route(route, frame, heading, origin)]
+def steps(route, frame=FRAME, heading=0, unit=Unit.MM):
+    return [text for _, text in describe_route(route, frame, heading, unit)]
 
 
 def comments(name, lines):
@@ -22,13 +21,13 @@ def comments(name, lines):
 
 def test_compass_turns():
     assert steps(ROUTE) == [
-        "drive forward 300 mm to x 300, y 0",
+        "drive forward 300 mm",
         "turn to 90°",
-        "drive forward 300 mm to x 300, y 300",
+        "drive forward 300 mm",
         "turn to 0°",
-        "drive backward 100 mm to x 200, y 300",
+        "drive backward 100 mm",
     ]
-    assert [i for i, _ in describe_route(ROUTE, FRAME, 0, START)] == [0, 1, 1, 1, 2]
+    assert [i for i, _ in describe_route(ROUTE, FRAME, 0)] == [0, 1, 1, 1, 2]
 
 
 def test_turns_by_an_angle():
@@ -36,17 +35,21 @@ def test_turns_by_an_angle():
     assert [line for line in lines if "turn" in line] == ["turn right 90°", "turn left 90°"]
 
 
-def test_positions_count_from_the_chosen_place():
-    assert steps(ROUTE, origin=Origin.TOP_LEFT)[0].endswith("to x 400, y 200")
-    assert steps(ROUTE, origin=Origin.BOTTOM_LEFT)[0].endswith("to x 400, y 943")
+def test_centimeters():
+    route = Route((Stop(400, 200), Stop(400, 456, backwards=True)))
+    lines = steps(route, unit=Unit.CM)
+    assert lines == ["drive forward 30 cm", "turn to -90°", "drive backward 25.6 cm"]
+    # both can be read again, whatever is chosen now
+    found = find_routes(comments("a", lines), FRAME, 0)["a"].route
+    assert steps(found) == ["drive forward 300 mm", "turn to -90°", "drive backward 256 mm"]
 
 
 def test_robot_that_starts_backwards():
     # it faces left, and calls that 180, so to the right is 0
     lines = steps(Route((Stop(400, 200),)), heading=180)
-    assert lines == ["turn to 0°", "drive forward 300 mm to x 300, y 0"]
+    assert lines == ["turn to 0°", "drive forward 300 mm"]
     lines = steps(Route((Stop(400, 200, backwards=True),)), heading=180)
-    assert lines == ["drive backward 300 mm to x 300, y 0"]
+    assert lines == ["drive backward 300 mm"]
 
 
 @pytest.mark.parametrize("is_compass", [True, False])

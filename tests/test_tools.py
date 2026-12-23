@@ -31,7 +31,7 @@ from whybricks.ui.wro_dialogs import (
     SheetDialog,
     TennisScoreDialog,
 )
-from whybricks.wro import MATCH_TIMES, START_ZONES, ClockState, Game, Origin, load_runs, to_field
+from whybricks.wro import MATCH_TIMES, START_ZONES, ClockState, Game, Origin, Unit, load_runs, to_field
 
 
 def run(window, text=""):
@@ -391,6 +391,14 @@ def test_route(window):
     panel._backwards.click()
     panel._put_button.click()
     assert window.editor_panel.text.count("# Route") == 1 and "# drive backward 5" in window.editor_panel.text
+
+    # in centimeters, also what is measured
+    field.set_unit(Unit.CM)
+    assert " cm" in panel._list.topLevelItem(0).text(0)
+    field.map.mouse = QPointF(field.map.frame.x + 123, field.map.frame.y)
+    field._update_readout()
+    assert field._readout.text() == "x 12.3, y 0 cm"
+    assert window._settings.value("wro/unit") == "cm"
 
     # it is still there after a look at something else
     field._route_button.click()

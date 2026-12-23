@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, replace
 
 from whybricks.track import Pose
-from whybricks.wro import Origin, from_field, turn_to
+from whybricks.wro import Unit, turn_to
 
 # shorter than this is a click in the same place, in mm
 SHORTEST = 5
@@ -73,14 +73,15 @@ def _drive(x: float, y: float, leg: Leg, frame: Pose) -> tuple[float, float]:
 # as pseudo code. Teams have their own functions to drive, so this only says what to do.
 
 
-def describe_route(route: Route, frame: Pose, start_heading: float, origin: Origin) -> list[tuple[int, str]]:
+def describe_route(
+    route: Route, frame: Pose, start_heading: float, unit: Unit = Unit.MM
+) -> list[tuple[int, str]]:
     """The steps, each with the number of the stop that it is for.
 
     The heading at the start only matters for turns by an angle.
     """
     steps = []
     heading = round(start_heading)
-    x, y = frame.x, frame.y
 
     def turn(index: int, wanted: int) -> None:
         nonlocal heading
@@ -92,14 +93,10 @@ def describe_route(route: Route, frame: Pose, start_heading: float, origin: Orig
         heading = wanted
 
     for i, (stop, leg) in enumerate(zip(route.stops, route.legs(frame))):
-        x, y = _drive(x, y, leg, frame)
         if abs(leg.distance) >= SHORTEST:
             turn(i, leg.heading)
             way = "forward" if leg.distance > 0 else "backward"
-            place = from_field(x, y, frame, origin)
-            # adding 0 turns -0 into 0
-            place = f"x {round(place[0]) + 0}, y {round(place[1]) + 0}"
-            steps.append((i, f"drive {way} {abs(leg.distance)} mm to {place}"))
+            steps.append((i, f"drive {way} {unit.write(abs(leg.distance))} {unit.value}"))
         if stop.turn is not None:
             turn(i, stop.turn)
     return steps
@@ -107,7 +104,7 @@ def describe_route(route: Route, frame: Pose, start_heading: float, origin: Orig
 
 HEADER = re.compile(r"([ \t]*)#[ \t]*Route (\S.*?):[ \t]*")
 STEP = re.compile(
-    r"[ \t]*#[ \t]*(?:drive (?P<way>forward|backward) (?P<distance>\d+) mm\b.*"
+    r"[ \t]*#[ \t]*(?:drive (?P<way>forward|backward) (?P<distance>\d+(?:\.\d+)?) (?P<unit>mm|cm)[ \t]*"
     r"|turn (?P<side>to|right|left) (?P<angle>-?\d+)°?[ \t]*)"
 )
 
@@ -147,7 +144,8 @@ def _read_steps(steps: list[re.Match], frame: Pose, start_heading: float) -> Rou
     is_compass, turned = True, False
     for step in steps:
         if step["way"]:
-            distance = int(step["distance"]) * (1 if step["way"] == "forward" else -1)
+            distance = round(float(step["distance"]) * (10 if step["unit"] == "cm" else 1))
+            distance = distance if step["way"] == "forward" else -distance
             x, y = _drive(x, y, Leg(heading, distance), frame)
             stops.append(Stop(x, y, distance < 0))
             turned = False

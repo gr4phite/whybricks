@@ -200,4 +200,4 @@ class RoutePanel(QWidget):
 
     def _steps(self) -> list[tuple[int, str]]:
         field = self._map
-        return describe_route(field.route, field.frame, field.start_heading, field.origin)
+        return describe_route(field.route, field.frame, field.start_heading, field.unit)

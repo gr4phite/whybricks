@@ -158,7 +158,7 @@ def test_route(run, app, is_compass, facing, heading):
     route = Route((Stop(900, 500), Stop(900, 800), Stop(700, 600, backwards=True, turn=45)), is_compass)
     code = f"START = {heading}\n{ROBOT_CODE}"
     # what a team would make of the pseudo code
-    for _, step in describe_route(route, frame, heading, Origin.START_RIGHT):
+    for _, step in describe_route(route, frame, heading):
         words = step.replace("°", "").split()
         if words[0] == "drive":
             code += f"go(robot.straight, {'-' if words[1] == 'backward' else ''}{words[2]})\n"
