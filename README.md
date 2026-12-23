@@ -198,7 +198,9 @@ with the real firmware and simulated motors, if you build that first. It says ho
 To update the firmware or docs, change the versions in `scripts/fetch_assets.py`, and that of the firmware also in
 `whybricks/constants.py`. Then run `scripts/fetch_assets.py --update-lock`.
 
-## Credits
+## License and credits
+
+Whybricks has the [MIT license](LICENSE).
 
 Images, docs, firmware and code completion come from [The Pybricks Authors](https://github.com/pybricks) (MIT). They
 are downloaded and not part of this repository. Many of the texts started out as the ones in the MIT-licensed source of
