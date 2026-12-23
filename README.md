@@ -2,6 +2,9 @@
 
 # Whybricks
 
+An unofficial reimplementation of [Pybricks Code](https://code.pybricks.com) as a desktop app, for
+[World Robot Olympiad](https://wro-association.org) teams.
+
 ## TL;DR
 
 ```sh
@@ -11,24 +14,29 @@ uv run scripts/fetch_assets.py   # once: firmware, docs, images and videos (86 M
 uv run whybricks
 ```
 
-Linux, Python 3.11 or newer, [uv](https://docs.astral.sh/uv/). macOS and Windows might work. Nobody has tried, so you
-could be the first.
+You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
+
+It's made and used on Linux. Windows and macOS might work. Nobody has tried, so you could be the first.
 
 ![A program with its parameters on the left, and a route on the field of RoboSports Double Tennis](assets/screenshot.png)
 
 ## What is this
 
-A desktop Python editor for [World Robot Olympiad](https://wro-association.org) teams that run
-[Pybricks](https://pybricks.com). It does what [Pybricks Code](https://code.pybricks.com) does for Python, minus the
-browser, plus the things you want at 11 pm the week before a competition: a field that shows where the robot *thinks* it
-is, a match clock, live tuning, and the rules, for when someone on the team is sure they remember them.
+Pybricks Code, written again from scratch, in Python and Qt instead of for the browser. It's not a fork, and not a wrapper
+around the website. It does the same things for Python: write, compile, download, run, install the firmware. And it adds
+the things you want at 11 pm the week before a competition: a field that shows where the robot *thinks* it is, a match
+clock, live tuning, and the rules, for when someone on the team is sure they remember them.
+
+What isn't reimplemented is [Pybricks](https://pybricks.com) itself. The firmware on the hub, the compiler and the
+documentation are the real ones.
 
 No blocks. If you want blocks, Pybricks Code has very good ones.
 
 Your programs stay normal Pybricks programs. Nothing to import, no lock-in. If you get bored of this, open the same
 files in Pybricks Code and carry on.
 
-> This is a hobby project. The Pybricks team didn't make it, WRO didn't bless it, and LEGO has no idea it exists.
+> This is a hobby project, and not the official app. That one is [Pybricks Code](https://code.pybricks.com). The Pybricks
+> team didn't make this one, WRO didn't bless it, and LEGO has no idea it exists.
 
 ## The field
 
@@ -76,8 +84,8 @@ drive forward 560 mm
 
 Pseudo code, on purpose. You have your own functions for driving, and they're better than whatever this would generate.
 Negative turns go left. *Copy* copies it. *Add as comments* puts it in your program, and *Open* brings it back onto the
-field when the plan changes, which it will. If you think in directions instead of turns, switch on *Compass turns* and
-get `turn to 90°`.
+field when the plan changes, which it will. If you think in directions instead of turns, switch on *Compass turns* in
+the options of the field and get `turn to 90°`.
 
 ### The clock
 
@@ -190,7 +198,7 @@ Next to it are *Pixel art* and *Melody*, for the 5×5 display and the speaker. W
 A project is a folder with `.py` files. New ones go to `Documents/Whybricks`, or wherever `WHYBRICKS_FILES` points. The
 menu above the file list opens any other folder. A `.zip` from *Backup all files* in Pybricks Code can be imported.
 
-*Run* starts the open file. Tired of running the wrong one? Right-click the right one and make it the *Main program*.
+*Run* starts the open file, and connects to the hub first if it went to sleep again. Tired of running the wrong one? Right-click the right one and make it the *Main program*.
 
 Programs can import from their own folder and from the main folder of the project. For folders, use
 `from lib.arm import lift`. `import lib.arm` works on your computer and not on the hub, which is a fun one to find out at
@@ -198,6 +206,9 @@ a competition.
 
 If the project is a git repository, you get commit, pull and push below the file list, using your own `git` and its
 settings. Merge conflicts are between you and your teammates.
+
+A repository can bring its own commands along, and `git` would run them. If Whybricks finds any, it shows them and does
+nothing with `git` until you say that you trust the project.
 
 ## Hubs
 
@@ -211,6 +222,8 @@ On Linux, USB needs access rules. The app offers to install them.
 
 Won't connect? `uv run whybricks --debug` prints everything, including things nobody should have to read. Put that in the
 issue.
+
+Did the app itself crash? What happened is in `~/.local/state/whybricks`, in `log.txt` and `crash.txt`.
 
 ## Hacking on it
 
