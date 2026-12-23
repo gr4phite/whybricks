@@ -1,7 +1,7 @@
 """Shows what is connected to each port, and what it measures."""
 
-from pybricks import parameters
 from pybricks.iodevices import PUPDevice
+from pybricks.parameters import Port
 from pybricks.tools import wait
 
 NAMES = {
@@ -27,35 +27,62 @@ NAMES = {
 MOTORS = (38, 46, 47, 48, 49, 65, 75, 76)
 
 
-def measure(port, kind):
-    from pybricks import pupdevices
-
+def make_sensor(port, kind):
+    """Returns a function that measures. Not every hub has all of these devices."""
     if kind in MOTORS:
-        return "angle " + str(pupdevices.Motor(port, reset_angle=False).angle()) + " deg"
+        from pybricks.pupdevices import Motor
+
+        motor = Motor(port, reset_angle=False)
+        return lambda: "angle " + str(motor.angle()) + " deg"
     if kind == 61:
-        sensor = pupdevices.ColorSensor(port)
-        return str(sensor.hsv()) + ", reflection " + str(sensor.reflection()) + " %"
+        from pybricks.pupdevices import ColorSensor
+
+        color = ColorSensor(port)
+        return lambda: str(color.hsv()) + ", reflection " + str(color.reflection()) + " %"
     if kind == 62:
-        return "distance " + str(pupdevices.UltrasonicSensor(port).distance()) + " mm"
+        from pybricks.pupdevices import UltrasonicSensor
+
+        ultrasonic = UltrasonicSensor(port)
+        return lambda: "distance " + str(ultrasonic.distance()) + " mm"
     if kind == 63:
-        return "force " + str(pupdevices.ForceSensor(port).force()) + " N"
+        from pybricks.pupdevices import ForceSensor
+
+        force = ForceSensor(port)
+        return lambda: "force " + str(force.force()) + " N"
     if kind == 37:
-        return "distance " + str(pupdevices.ColorDistanceSensor(port).distance()) + " %"
-    return ""
+        from pybricks.pupdevices import ColorDistanceSensor
+
+        distance = ColorDistanceSensor(port)
+        return lambda: "distance " + str(distance.distance()) + " %"
+    return None
 
 
-ports = [(name, getattr(parameters.Port, name)) for name in "ABCDEF" if hasattr(parameters.Port, name)]
+def look(name, port):
+    """Finds out what is connected, or measures if that is known already."""
+    if name not in found:
+        try:
+            kind = PUPDevice(port).info()["id"]
+        except OSError:
+            return "nothing"
+        found[name] = (NAMES.get(kind, "Unknown device " + str(kind)), make_sensor(port, kind))
+    text, measure = found[name]
+    if measure:
+        try:
+            text += ": " + measure()
+        except OSError:
+            # it was unplugged
+            del found[name]
+            return "nothing"
+    return text
+
+
+ports = [(name, getattr(Port, name)) for name in "ABCDEF" if hasattr(Port, name)]
+found = {}
 last = {}
 while True:
     for name, port in ports:
         try:
-            kind = PUPDevice(port).info()["id"]
-            text = NAMES.get(kind, "Unknown device " + str(kind))
-            value = measure(port, kind)
-            if value:
-                text += ": " + value
-        except OSError:
-            text = "nothing"
+            text = look(name, port)
         except ValueError:
             # this hub does not have so many ports
             continue

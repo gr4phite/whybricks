@@ -20,29 +20,27 @@ keyboard = poll()
 keyboard.register(stdin, 1)
 watch = StopWatch()
 motor = None
+motors = {}
 speed = 0
 
 
 def choose(name):
-    try:
-        found = Motor(getattr(Port, name))
-        print("Motor on port " + name)
-        return found
-    except (OSError, AttributeError, ValueError):
-        print("There is no motor on port " + name)
-        return None
+    """Returns the motor on a port. Each one can only be made once."""
+    if name not in motors:
+        try:
+            motors[name] = Motor(getattr(Port, name))
+        except (OSError, AttributeError, ValueError):
+            return None
+    print("Motor on port " + name)
+    return motors[name]
 
 
 print(HELP)
 for name in "ABCDEF":
-    if hasattr(Port, name):
-        try:
-            motor = Motor(getattr(Port, name))
-            print("Motor on port " + name)
-            break
-        except (OSError, ValueError):
-            pass
-if not motor:
+    motor = choose(name)
+    if motor:
+        break
+else:
     print("Connect a motor, then press the letter of its port.")
 
 while True:
@@ -53,6 +51,8 @@ while True:
                 motor.stop()
             speed = 0
             motor = choose(key.upper())
+            if not motor:
+                print("There is no motor on port " + key.upper())
         elif not motor:
             print("Choose a port first.")
         elif key == "w" or key == "s":
@@ -74,5 +74,6 @@ while True:
             print("time:", watch.time(), "target:", speed, "speed:", motor.speed(), "load:", motor.load())
         except OSError:
             print("The motor is gone.")
+            motors = {}
             motor = None
     wait(100)

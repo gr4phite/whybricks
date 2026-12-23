@@ -229,6 +229,11 @@ def _imports(tree: ast.AST, places: _Places, user_modules: set[str]) -> Iterator
             root = name.split(".")[0]
             known = {m.split(".")[0] for m in pybricks_jedi.PYBRICKS_CODE_PACKAGES}
             is_known = name in pybricks_jedi.PYBRICKS_CODE_PACKAGES or root in user_modules
+            if isinstance(node, ast.Import) and "." in name and name in user_modules:
+                start = places.column(line, column)
+                text = f"Hubs can't import from a folder like this. Use: from {name} import …"
+                yield _problem("error", text, line, start, start + len(name))
+                continue
             # hubs can have these without the u as well
             if is_known or f"u{name}" in pybricks_jedi.PYBRICKS_CODE_PACKAGES:
                 continue

@@ -161,6 +161,15 @@ def test_modules_that_hubs_do_not_have(panel):
     set_text(panel, "import time\nimport arm\nimport umath\ntime.sleep(1)\narm.lift()\numath.pi\n|")
     wait_until(lambda: panel.editor.problems)
     assert [p.text.split(".")[0] for p in panel.editor.problems] == ["Hubs have no module time"]
+    # this works on a computer, but not on hubs
+    folder = panel._storage.folder / "lib"
+    folder.mkdir()
+    (folder / "claw.py").write_text("x = 1\n")
+    set_text(panel, "import lib.claw\nprint(lib.claw.x)\n|")
+    wait_until(lambda: panel.editor.problems and "from a folder" in panel.editor.problems[0].text)
+    set_text(panel, "from lib.claw import x\nprint(x)\n|")
+    QTest.qWait(500)
+    assert not panel.editor.problems
 
 
 @pytest.mark.parametrize(
