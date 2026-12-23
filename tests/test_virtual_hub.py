@@ -155,7 +155,7 @@ def test_route(run, app, is_compass, facing, heading):
     """The simulated robot ends up where the route on the field does, and the field shows it there."""
     start = Pose(500, 500, facing)
     frame = Pose(500, 500, facing - heading)
-    route = Route((Stop(900, 500), Stop(900, 800), Stop(700, 600, backwards=True, turn=45)), True)
+    route = Route((Stop(900, 500), Stop(900, 800), Stop(700, 600, True, 45, turn_compass=True)))
     route = route.with_compass(is_compass, frame, heading)
     code = f"START = {heading}\n{ROBOT_CODE}"
     # what a team would make of the pseudo code

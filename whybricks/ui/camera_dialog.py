@@ -197,7 +197,8 @@ class PointMap(FieldMap):
         self.mat = original.mat
         self.start = original.start
         self.start_heading = original.start_heading
-        self.robot_size = original.robot_size
+        self.robot = original.robot
+        self.has_knobs = False
         self.origin = original.origin
         self.unit = original.unit
         self.points: list[QPointF | None] = []
@@ -206,7 +207,7 @@ class PointMap(FieldMap):
         self.shows_robot = True
         self._dragged: int | None = None
 
-    def _find(self, position: QPointF) -> int | None:
+    def _find_point(self, position: QPointF) -> int | None:
         for i, point in enumerate(self.points):
             if point and (self.to_widget(point.x(), point.y()) - position).manhattanLength() < GRAB:
                 return i
@@ -223,7 +224,7 @@ class PointMap(FieldMap):
         return self.shows_robot and super()._is_on_start(point)
 
     def mousePressEvent(self, event) -> None:
-        index = self._find(event.position())
+        index = self._find_point(event.position())
         if event.button() == Qt.MouseButton.RightButton:
             if index is not None:
                 self.removed.emit(index)
@@ -241,7 +242,7 @@ class PointMap(FieldMap):
         super().mouseMoveEvent(event)
 
     def contextMenuEvent(self, event) -> None:
-        if self._find(QPointF(event.pos())) is None:
+        if self._find_point(QPointF(event.pos())) is None:
             super().contextMenuEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:

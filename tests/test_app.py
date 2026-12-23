@@ -348,6 +348,7 @@ def test_everything_is_still_there_after_a_restart(window):
     window.field._route_button.click()
     route = Route((Stop(300, 400, turn=90), Stop(500, 400, backwards=True)))
     window.field.map.set_route(route)
+    window.field._route_dialog.reject()
     window.settings_panel.check.click()
     window.close()
 
@@ -366,6 +367,7 @@ def test_everything_is_still_there_after_a_restart(window):
         # each field has its own
         again.field.set_game(Game.TENNIS)
         assert again.field.map.route == Route()
+        again.field._route_dialog.reject()
     finally:
         again.close()
 

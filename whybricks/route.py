@@ -1,6 +1,6 @@
 """Turns places on the field into motions as pseudo code, and back.
 
-With compass turns, the robot turns to a direction on the field. Mistakes in one
+With a compass turn, the robot turns to a direction on the field. Mistakes in one
 turn then don't add up in the next ones, unlike with turns by some angle.
 """
 
@@ -23,8 +23,37 @@ class Stop:
     x: float
     y: float
     backwards: bool = False
-    # how far to turn after it arrived, or with compass turns, the direction to turn to
+    # how far to turn after it arrived, or with a compass turn, the direction to turn to
     turn: int | None = None
+    # if the turns before and after the way to here are compass turns
+    compass: bool = False
+    turn_compass: bool = False
+
+
+@dataclass(frozen=True)
+class Move:
+    """A single motion."""
+
+    # the stop that it belongs to
+    index: int
+    is_drive: bool
+    # on the field
+    start: Pose
+    # in mm, or how far to turn. Backwards and to the left are negative.
+    amount: int
+    # what the program calls the direction after it
+    heading: int
+    is_compass: bool = False
+    # if it turns at the stop, instead of towards it
+    is_last: bool = False
+
+    def write(self, unit: Unit = Unit.MM) -> str:
+        """As pseudo code. Teams have their own functions to drive, so this only says what to do."""
+        if self.is_drive:
+            way = "forward" if self.amount > 0 else "backward"
+            return f"drive {way} {unit.write(abs(self.amount))} {unit.value}"
+        # to the right is positive, as in Pybricks
+        return f"turn to {self.heading}°" if self.is_compass else f"turn {self.amount}°"
 
 
 @dataclass(frozen=True)
@@ -37,26 +66,27 @@ class Leg:
 @dataclass(frozen=True)
 class Route:
     stops: tuple[Stop, ...] = ()
-    # turns to a direction instead of by an angle
-    is_compass: bool = False
 
     def save(self) -> str:
-        return json.dumps(
-            {"compass": self.is_compass, "stops": [[s.x, s.y, s.backwards, s.turn] for s in self.stops]}
-        )
+        rows = [[s.x, s.y, s.backwards, s.turn, s.compass, s.turn_compass] for s in self.stops]
+        return json.dumps({"stops": rows})
 
     @classmethod
     def load(cls, text: str) -> "Route | None":
         """Returns nothing if the text is not a route."""
         try:
             data = json.loads(text)
-            stops = [
-                Stop(float(x), float(y), bool(backwards), None if turn is None else int(turn))
-                for x, y, backwards, turn in data["stops"]
-            ]
+            stops = []
+            for x, y, backwards, turn, *kinds in data["stops"]:
+                # it used to be the same for the whole route
+                compass, turn_compass = kinds or [data["compass"]] * 2
+                turn = None if turn is None else round(turn_to(int(turn)))
+                stops.append(
+                    Stop(float(x), float(y), bool(backwards), turn, bool(compass), bool(turn_compass))
+                )
             if not all(abs(s.x) < 10_000 and abs(s.y) < 10_000 for s in stops):
                 return None
-            return cls(tuple(stops), bool(data["compass"]))
+            return cls(tuple(stops))
         except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
             return None
 
@@ -83,31 +113,69 @@ class Route:
             arrival = leg.heading if abs(leg.distance) >= SHORTEST else heading
             heading = arrival
             if stop.turn is not None:
-                heading = round(turn_to(stop.turn if self.is_compass else arrival + stop.turn))
+                heading = round(turn_to(stop.turn if stop.turn_compass else arrival + stop.turn))
             result.append((arrival, heading))
         return result
 
-    def with_compass(self, is_compass: bool, frame: Pose, start_heading: float) -> "Route":
-        """The same motions, written in the other way."""
-        if is_compass == self.is_compass:
-            return self
+    def moves(self, frame: Pose, start_heading: float) -> list[Move]:
+        """What the robot does. The heading at the start only matters for the first turn."""
+        result = []
+        x, y, heading = frame.x, frame.y, round(start_heading)
+
+        def add(index: int, is_drive: bool, amount: int, wanted: int, *kind: bool) -> None:
+            nonlocal heading
+            if amount:
+                start = Pose(x, y, frame.heading + heading)
+                result.append(Move(index, is_drive, start, amount, wanted, *kind))
+            heading = wanted
+
+        headings = self.headings(frame, start_heading)
+        for i, (stop, leg, (arrival, last)) in enumerate(zip(self.stops, self.legs(frame), headings)):
+            if abs(leg.distance) >= SHORTEST:
+                add(i, False, round(turn_to(arrival - heading)), arrival, stop.compass)
+                add(i, True, leg.distance, arrival)
+            x, y = _drive(x, y, leg, frame)
+            add(i, False, round(turn_to(last - heading)), last, stop.turn_compass, True)
+        return result
+
+    def with_move(self, move: Move, value: float, frame: Pose) -> "Route":
+        """Changes the number of a motion, in the way that it is written. The other stops stay."""
+        if move.is_last:
+            return self.change(move.index, turn=round(turn_to(value)))
+        distance, heading = move.amount, move.heading
+        if move.is_drive:
+            distance = value if move.amount > 0 else -value
+        else:
+            leg = self.legs(frame)[move.index]
+            heading = value if move.is_compass else move.heading - move.amount + value
+            distance = leg.distance
+        x, y = _drive(move.start.x, move.start.y, Leg(heading, distance), frame)
+        return self.change(move.index, x=x, y=y, backwards=distance < 0)
+
+    def with_compass(
+        self, is_compass: bool, frame: Pose, start_heading: float, index: int | None = None
+    ) -> "Route":
+        """The same motions, written in the other way. For one stop, or all of them."""
         stops = []
-        for stop, (arrival, last) in zip(self.stops, self.headings(frame, start_heading)):
-            if stop.turn is not None:
-                stop = replace(stop, turn=last if is_compass else round(turn_to(last - arrival)))
+        for i, (stop, (arrival, last)) in enumerate(zip(self.stops, self.headings(frame, start_heading))):
+            if index in (None, i):
+                turn = stop.turn
+                if turn is not None:
+                    turn = last if is_compass else round(turn_to(last - arrival))
+                stop = replace(stop, turn=turn, compass=is_compass, turn_compass=is_compass)
             stops.append(stop)
-        return Route(tuple(stops), is_compass)
+        return Route(tuple(stops))
 
     def change(self, index: int, **values: object) -> "Route":
         stops = list(self.stops)
         stops[index] = replace(stops[index], **values)
-        return replace(self, stops=tuple(stops))
+        return Route(tuple(stops))
 
     def remove(self, index: int) -> "Route":
-        return replace(self, stops=self.stops[:index] + self.stops[index + 1 :])
+        return Route(self.stops[:index] + self.stops[index + 1 :])
 
     def insert(self, index: int, stop: Stop) -> "Route":
-        return replace(self, stops=(*self.stops[:index], stop, *self.stops[index:]))
+        return Route((*self.stops[:index], stop, *self.stops[index:]))
 
 
 def _drive(x: float, y: float, leg: Leg, frame: Pose) -> tuple[float, float]:
@@ -115,37 +183,11 @@ def _drive(x: float, y: float, leg: Leg, frame: Pose) -> tuple[float, float]:
     return x + leg.distance * math.cos(direction), y + leg.distance * math.sin(direction)
 
 
-# as pseudo code. Teams have their own functions to drive, so this only says what to do.
-
-
 def describe_route(
     route: Route, frame: Pose, start_heading: float, unit: Unit = Unit.MM
 ) -> list[tuple[int, str]]:
-    """The steps, each with the number of the stop that it is for.
-
-    The heading at the start only matters for turns by an angle.
-    """
-    steps = []
-    heading = round(start_heading)
-
-    def turn(index: int, wanted: int) -> None:
-        nonlocal heading
-        angle = round(turn_to(wanted - heading))
-        if angle and route.is_compass:
-            steps.append((index, f"turn to {wanted}°"))
-        elif angle:
-            # to the right is positive, as in Pybricks
-            steps.append((index, f"turn {angle}°"))
-        heading = wanted
-
-    headings = route.headings(frame, start_heading)
-    for i, (leg, (arrival, last)) in enumerate(zip(route.legs(frame), headings)):
-        if abs(leg.distance) >= SHORTEST:
-            turn(i, arrival)
-            way = "forward" if leg.distance > 0 else "backward"
-            steps.append((i, f"drive {way} {unit.write(abs(leg.distance))} {unit.value}"))
-        turn(i, last)
-    return steps
+    """The steps, each with the number of the stop that it is for."""
+    return [(move.index, move.write(unit)) for move in route.moves(frame, start_heading)]
 
 
 HEADER = re.compile(r"([ \t]*)#[ \t]*Route (\S.*?):[ \t]*")
@@ -185,33 +227,35 @@ def find_routes(source: str, frame: Pose, start_heading: float) -> dict[str, Wri
 
 
 def _read_steps(steps: list[re.Match], frame: Pose, start_heading: float) -> Route:
-    is_compass = any(step["to"] for step in steps)
     x, y, heading = frame.x, frame.y, round(start_heading)
     stops: list[Stop] = []
+    # without a turn, it is the same kind as the one before
+    is_compass = next((bool(step["to"]) for step in steps if not step["way"]), False)
     # what the last turn was, until it is clear if it belongs to a stop
     pending: int | None = None
 
     def add_turn(angle: int) -> None:
         # without a place to drive to, it turns where it is
         if not stops:
-            stops.append(Stop(x, y))
-        stops[-1] = replace(stops[-1], turn=angle)
+            stops.append(Stop(x, y, compass=is_compass))
+        stops[-1] = replace(stops[-1], turn=angle, turn_compass=is_compass)
 
     for step in steps:
         if step["way"]:
             distance = round(float(step["distance"]) * (10 if step["unit"] == "cm" else 1))
             distance = distance if step["way"] == "forward" else -distance
             x, y = _drive(x, y, Leg(heading, distance), frame)
-            stops.append(Stop(x, y, distance < 0))
+            stops.append(Stop(x, y, distance < 0, compass=is_compass, turn_compass=is_compass))
             pending = None
             continue
         if pending is not None:
             add_turn(pending)
+        is_compass = bool(step["to"])
         pending = int(step["angle"])
-        heading = pending if step["to"] else heading + pending
+        heading = pending if is_compass else heading + pending
     if pending is not None:
         add_turn(pending)
-    return Route(tuple(stops), is_compass)
+    return Route(tuple(stops))
 
 
 def put_route(source: str, name: str, steps: list[str], old: Written | None, line: int) -> tuple[str, int]:

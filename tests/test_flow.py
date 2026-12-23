@@ -262,12 +262,12 @@ def test_offline(window, monkeypatch, tmp_path):
     QTest.qWait(50)
     assert not calls
     window._field_button.click()
-    wait_until(lambda: "online" in field._info.text())
+    wait_until(lambda: "Couldn" in field._info.text())
     assert not window.toaster.toasts
     monkeypatch.setattr(rules, "download_mat", lambda name: write_mat(tmp_path / "mat.png"))
     field._info.linkActivated.emit("retry")
     wait_until(lambda: not field.map.mat.isNull())
-    assert "online" not in field._info.text()
+    assert "Couldn" not in field._info.text()
 
     # rules that are there stay readable if the update fails
     folder = rules._folder() / "2026"

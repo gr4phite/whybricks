@@ -1,6 +1,7 @@
 """Dialogs for scores, missions and the robot of a WRO team."""
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QCheckBox,
     QGridLayout,
@@ -16,7 +17,10 @@ from PySide6.QtWidgets import (
 )
 
 from whybricks.i18n import tr
+from whybricks.robot import LARGEST, SMALLEST, Robot
 from whybricks.track import Pose
+from whybricks.ui.paint import paints
+from whybricks.ui.theme import ON_ORANGE, ORANGE, theme
 from whybricks.ui.widgets import Dialog, IconButton, Switch, button, label, scrollable
 from whybricks.wro import (
     FIELD_HEIGHT,
@@ -75,36 +79,146 @@ class Counter(QWidget):
         self.changed.emit()
 
 
-class RobotDialog(Dialog):
-    """Returns the size of the robot and where it starts."""
+class RobotView(QWidget):
+    """The robot from above, with the space that it needs to turn."""
 
-    def __init__(self, window: QWidget, size: tuple[float, float], start: Pose, heading: float = 0):
-        super().__init__(window, tr("robot.title"), "cog", 400)
+    def __init__(self, robot: Robot):
+        super().__init__()
+        self.robot = robot
+        self.setFixedSize(210, 210)
+
+    def show_robot(self, robot: Robot) -> None:
+        self.robot = robot
+        self.update()
+
+    @paints
+    def paintEvent(self, event) -> None:
+        robot, c = self.robot, theme.colors
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillRect(self.rect(), QColor(c.input))
+        painter.translate(self.width() / 2, self.height() / 2)
+        scale = (self.width() / 2 - 8) / max(1, robot.reach)
+        painter.scale(scale, scale)
+        painter.setPen(QPen(QColor(c.muted), 1.5 / scale, Qt.PenStyle.DashLine))
+        painter.drawEllipse(QPointF(0, 0), robot.reach, robot.reach)
+        painter.setPen(QPen(QColor(ON_ORANGE), 2 / scale))
+        painter.setBrush(QColor(ORANGE))
+        painter.drawRect(QRectF(-robot.left, -robot.front, robot.width, robot.length))
+        # the wheels, as far apart as there is space for on both sides
+        side = min(robot.left, robot.width - robot.left)
+        painter.setBrush(QColor(ON_ORANGE))
+        painter.setPen(Qt.PenStyle.NoPen)
+        for x in (-side, side):
+            painter.drawRect(QRectF(x - side * 0.09, -28, side * 0.18, 56))
+        painter.setPen(QPen(QColor(ON_ORANGE), 2 / scale))
+        painter.drawLine(QPointF(-side, 0), QPointF(side, 0))
+        painter.drawEllipse(QPointF(0, 0), 4 / scale, 4 / scale)
+        # points to the front
+        top, size = -robot.front + 8 / scale, 7 / scale
+        middle = robot.width / 2 - robot.left
+        painter.setPen(Qt.PenStyle.NoPen)
+        corners = ((middle, top), (middle + size, top + size), (middle - size, top + size))
+        painter.drawPolygon(QPolygonF([QPointF(*p) for p in corners]))
+
+
+class RobotDialog(Dialog):
+    """Returns the robot, where it starts and what its program calls that direction."""
+
+    REMOVE = "remove"
+
+    def __init__(self, window: QWidget, robot: Robot, start: Pose, heading: float, can_remove: bool = False):
+        super().__init__(window, tr("robot.title"), "build", 640)
+        self._robot = robot
+        self.name = QLineEdit(robot.name)
+        self.name.setMaxLength(40)
+        self.name.setAccessibleName(tr("robot.name"))
+        self.view = RobotView(robot)
+        self._space = label("", "muted")
         grid = QGridLayout()
-        grid.setSpacing(8)
-        self._fields = []
-        for i, (key, value, low, high, unit) in enumerate(
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(10)
+        grid.setColumnStretch(0, 1)
+        grid.addWidget(label(tr("robot.name"), wrap=False), 0, 0)
+        grid.addWidget(self.name, 0, 1)
+        self._fields: list[QSpinBox] = []
+        row = 1
+        for title, fields in (
             (
-                ("length", size[0], 10, 1000, " mm"),
-                ("width", size[1], 10, 1000, " mm"),
-                ("left", start.x, 0, FIELD_WIDTH, " mm"),
-                ("bottom", FIELD_HEIGHT - start.y, 0, FIELD_HEIGHT, " mm"),
-                ("heading", turn_to(start.heading), -180, 180, "°"),
-                ("programHeading", turn_to(heading), -180, 180, "°"),
-            )
+                "robot.size",
+                (
+                    ("length", robot.length, SMALLEST, LARGEST, " mm"),
+                    ("width", robot.width, SMALLEST, LARGEST, " mm"),
+                    ("front", robot.front, 0, LARGEST, " mm"),
+                    ("side", robot.left, 0, LARGEST, " mm"),
+                ),
+            ),
+            (
+                "robot.start",
+                (
+                    ("left", start.x, 0, FIELD_WIDTH, " mm"),
+                    ("bottom", FIELD_HEIGHT - start.y, 0, FIELD_HEIGHT, " mm"),
+                    ("heading", turn_to(start.heading), -180, 180, "°"),
+                    ("programHeading", turn_to(heading), -180, 180, "°"),
+                ),
+            ),
         ):
-            name = tr(f"robot.{key}")
-            field = number_field(name, value, low, high, unit)
-            self._fields.append(field)
-            grid.addWidget(label(name, wrap=False), i, 0)
-            grid.addWidget(field, i, 1)
-        self.body.addLayout(grid)
-        self.body.addWidget(label(tr("robot.help"), "help"))
-        self.add_buttons(button(tr("robot.save"), self._finish, "primary"))
+            grid.setRowMinimumHeight(row, 34)
+            grid.addWidget(label(tr(title), "section", wrap=False), row, 0, Qt.AlignmentFlag.AlignBottom)
+            for key, value, low, high, unit in fields:
+                row += 1
+                name = tr(f"robot.{key}")
+                field = number_field(name, value, low, high, unit)
+                field.setFixedWidth(110)
+                self._fields.append(field)
+                grid.addWidget(label(name, wrap=False), row, 0)
+                grid.addWidget(field, row, 1, Qt.AlignmentFlag.AlignRight)
+            row += 1
+        self.name.setFixedWidth(170)
+        self._fields[-1].setToolTip(tr("robot.programHelp"))
+        side = QVBoxLayout()
+        side.setSpacing(10)
+        side.addWidget(self.view)
+        side.addWidget(self._space)
+        side.addStretch()
+        columns = QHBoxLayout()
+        columns.setSpacing(24)
+        columns.addLayout(side)
+        columns.addLayout(grid, 1)
+        self.body.addLayout(columns)
+        buttons = [button(tr("robot.save"), self._finish, "primary")]
+        if can_remove:
+            buttons.insert(0, button(tr("robot.remove"), lambda: self.accept(self.REMOVE)))
+        self.add_buttons(*buttons)
+        length, width, front, left = self._fields[:4]
+        for edge, size in ((front, length), (left, width)):
+            size.valueChanged.connect(lambda _, edge=edge, size=size: self._resize(edge, size))
+            edge.valueChanged.connect(self._update)
+            edge.setMaximum(size.value())
+        self._update()
+
+    def _resize(self, edge: QSpinBox, size: QSpinBox) -> None:
+        """What was in the middle stays there."""
+        was_middle = abs(edge.value() - edge.maximum() / 2) <= 1
+        edge.setMaximum(size.value())
+        if was_middle:
+            edge.setValue(size.value() // 2)
+        self._update()
+
+    @property
+    def robot(self) -> Robot:
+        length, width, front, left = (f.value() for f in self._fields[:4])
+        name = self.name.text().strip() or self._robot.name
+        return Robot(name, length, width, front, left, self._robot.id)
+
+    def _update(self) -> None:
+        robot = self.robot
+        self.view.show_robot(robot)
+        self._space.setText(tr("robot.space", size=round(2 * robot.reach)))
 
     def _finish(self) -> None:
-        length, width, left, bottom, heading, program_heading = (f.value() for f in self._fields)
-        self.accept(((length, width), Pose(left, FIELD_HEIGHT - bottom, heading), program_heading))
+        left, bottom, heading, program_heading = (f.value() for f in self._fields[4:])
+        self.accept((self.robot, Pose(left, FIELD_HEIGHT - bottom, heading), program_heading))
 
 
 class SheetDialog(Dialog):

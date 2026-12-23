@@ -65,7 +65,8 @@ def test_pseudo_code_and_back(is_compass, frame, heading):
     lines = steps(route, frame, heading)
     # the rest can have mistakes
     ((name, found),) = find_routes(f"a b(\n{comments('first balls', lines)}\ngo()\n", frame, heading).items()
-    assert name == "first balls" and found.route.is_compass == is_compass
+    assert name == "first balls"
+    assert {s.compass for s in found.route.stops} == {is_compass}
     assert (found.first, found.last) == (1, len(lines) + 1)
     assert [s.backwards for s in found.route.stops] == [False, False, True]
     for old, new in zip(route.stops, found.route.stops):
@@ -113,3 +114,26 @@ def test_turns_after_each_other():
     lines = steps(route)
     assert lines[1:3] == ["turn 45°", "turn 45°"]
     assert [s.turn for s in find_routes(comments("a", lines), FRAME, 0)["a"].route.stops] == [45, None]
+
+
+def test_routes_from_before():
+    text = '{"compass": true, "stops": [[1, 2, false, 90]]}'
+    assert Route.load(text) == Route((Stop(1, 2, turn=90, compass=True, turn_compass=True),))
+
+
+def test_both_kinds_of_turns():
+    route = Route((Stop(400, 200, turn=90), Stop(100, 200, compass=True, turn=5)))
+    lines = steps(route)
+    assert lines == ["drive forward 300 mm", "turn 90°", "turn to 180°", "drive forward 300 mm", "turn 5°"]
+    assert steps(find_routes(comments("a", lines), FRAME, 0)["a"].route) == lines
+    # one of them
+    changed = route.with_compass(True, FRAME, 0, 0)
+    assert steps(changed)[1:3] == ["turn to 90°", "turn to 180°"]
+
+
+def test_change_numbers():
+    moves = ROUTE.moves(FRAME, 0)
+    assert steps(ROUTE.with_move(moves[0], 250, FRAME))[0] == "drive forward 250 mm"
+    assert steps(ROUTE.with_move(moves[1], 45, FRAME))[1:3] == ["turn 45°", "drive forward 300 mm"]
+    assert steps(ROUTE.with_move(moves[-1], 80, FRAME))[-1] == "drive backward 80 mm"
+    assert steps(ROUTE.with_move(moves[-1], -80, FRAME))[-1] == "drive forward 80 mm"

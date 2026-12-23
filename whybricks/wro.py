@@ -120,6 +120,8 @@ START_ZONES = (Pose(100, 220, 0), Pose(100, 782, 0), Pose(2262, 361, 180), Pose(
 # on each line of the left half, the ball is on one of two places
 BALL_LINES = (220, 460, 782, 1022)
 BALL_PLACES = (670, 520)
+# between the halves, as left, top, right and bottom
+BARRIER = (400, 563, 1962, 580)
 ORANGE_BALLS = 9
 PURPLE_BALLS = 2
 

@@ -66,9 +66,9 @@ print("distance:", drive_base.distance(), "heading:", hub.imu.heading())
 It draws what your program *believes*. If the robot on the screen is fine and the one on the table is under the table,
 now you know which half of the problem you have.
 
-- Drag the robot to where it starts. Scroll over it or right-click it to turn it.
-- Starting backwards or sideways, and calling `reset_heading()` because of that? Put the same number under *Robot and
-  start position*.
+- Drag the robot to where it starts, and drag its knob to turn it.
+- Starting backwards or sideways, and calling `reset_heading()` because of that? Double-click the robot and
+  enter the same number as *Direction in the program*.
 - Other things show up too: `print("ball x:", 300, "ball y:", -50)`.
 - With the graph open, point at a moment to see where the robot was right before it went wrong.
 
@@ -80,7 +80,7 @@ that's what `drive_base.distance()` gives you.
 
 ### Routes
 
-Press the route button and click where you want to go. You get this:
+Press the route button and the field takes over the window. Click where you want to go, and you get this:
 
 ```
 drive forward 570 mm
@@ -89,9 +89,26 @@ drive forward 560 mm
 ```
 
 Pseudo code, on purpose. You have your own functions for driving, and they're better than whatever this would generate.
-Negative turns go left. *Copy* copies it. *Add as comments* puts it in your program, and *Open* brings it back onto the
-field when the plan changes, which it will. If you think in directions instead of turns, switch on *Compass turns* in
-the options of the field and get `turn to 90°`.
+
+![Planning a route on the RoboMission field, with a turn that hits the wall marked in red](assets/route.png)
+
+- **Drag the white knob** of a stop to turn there. The left mouse button makes a normal turn (`turn 90°`, negative is
+  left). The right one, or Shift, makes a compass turn (`turn to 90°`). You can mix them. If you always want compass
+  turns, swap the two with *Compass turns* in the options of the field.
+- Stops line up with straight ways, and turns go in steps of 15°. Hold Ctrl if you disagree.
+- Click on a line to put a stop in between. Double-click on a step to type the number. The arrow keys move a stop by
+  1 mm, with Shift by 10. Ctrl+Z works.
+- *Copy* copies the steps. *Add as comments* puts them in your program, and *Open* brings them back onto the field when
+  the plan changes, which it will.
+
+### Your robots
+
+Click on the robot's name and enter its size and where the wheels are. A robot with its wheels at the front swings its
+back around, and that's the part that hits things. The field shows all the space a route needs, and what's red doesn't
+fit.
+
+Add as many robots as you have. Each one has its own start and its own route. The sizes are in `robots.json` in your
+project, so the whole team gets them with git.
 
 ### The clock
 
@@ -247,7 +264,7 @@ The simulated hub is very well behaved. If yours isn't, that's a bug report wort
 |---|---|
 | `whybricks/hub` | Protocol, Bluetooth, USB, firmware. asyncio on its own thread. The interface talks to `session.py` |
 | `whybricks/python` | Compiling, parameters, and the analysis in a separate process, so typing never waits |
-| `whybricks/track.py`, `route.py`, `wro.py`, `rules.py`, `camera.py` | The WRO parts |
+| `whybricks/track.py`, `route.py`, `robot.py`, `wro.py`, `rules.py`, `camera.py` | The WRO parts |
 | `whybricks/telemetry.py` | Finds the numbers in what programs print |
 | `whybricks/creations.py` | Pixel art and melodies as code |
 | `whybricks/files.py`, `git.py` | The open project |

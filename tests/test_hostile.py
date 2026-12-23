@@ -23,6 +23,7 @@ from whybricks.files import FileStorage
 from whybricks.hub import cobs, protocol
 from whybricks.hub.runner import AsyncRunner
 from whybricks.python import parameters
+from whybricks.python.completion import CompletionEngine
 from whybricks.python.modules import CODE_ERRORS, find_imported_modules
 from whybricks.route import Route, find_routes
 from whybricks.telemetry import Telemetry, parse_line
@@ -332,9 +333,10 @@ def test_any_settings_can_be_wrong(app, tmp_path, monkeypatch):
         wro/compassTurns wro/follow wro/stop wro/sounds wro/camera editor/check editor/hints git/trusted
         newFileWizard/useTemplate bluetooth/lastHub""".split()
     per_project = """parameters/{} project/main-{} editor/openFiles-{} editor/states-{} wro/game-{} wro/origin-{}
-        wro/unit-{} wro/mat-{} wro/start-tennis-{} wro/robot-tennis-{} wro/heading-tennis-{} wro/route-tennis-{}"""
+        wro/unit-{} wro/mat-{} wro/start-tennis-{} wro/robot-tennis-{} wro/heading-tennis-{} wro/route-tennis-{}
+        wro/robot-id-tennis-{}"""
     folder = tmp_path / "p"
-    keys += per_project.format(*[FileStorage(folder).key] * 12).split()
+    keys += per_project.format(*[FileStorage(folder).key] * 13).split()
     (folder / "main.py").write_text("KP = 1\n")
     rubbish = ["", "x", "nan", "-1e999", "1e999 2 3", "null", "[1,2]", '{"a":1}', '[["main.py","KP","x"]]', "[" * 9999,
                '{"main.py":{"position":1e9}}', '["main.py", 5, null]', "\x00", "tennis", "../../x", 5, 2.5, True, b"\x00", [1]]  # fmt: skip
@@ -387,6 +389,25 @@ def test_completion_comes_back(window):
     engine._watchdog.start()
     wait_until(lambda: engine.status.name == "LOADING")
     wait_until(lambda: engine.status.name == "READY", 30)
+
+
+def test_damaged_cache(app, tmp_path, monkeypatch):
+    for name in ("XDG_CACHE_HOME", "HOME", "LOCALAPPDATA"):
+        monkeypatch.setenv(name, str(tmp_path))
+
+    def start():
+        engine = CompletionEngine()
+        engine.start()
+        wait_until(lambda: engine.status.name != "LOADING", 60)
+        engine.stop()
+        return engine.status.name
+
+    assert start() == "READY"
+    files = list(tmp_path.rglob("*.pkl"))
+    assert files
+    for i, file in enumerate(files):
+        file.write_bytes(b"" if i % 2 else file.read_bytes()[:100])
+    assert start() == "READY"
 
 
 def test_completion_while_it_leaves(window):

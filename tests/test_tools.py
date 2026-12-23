@@ -8,7 +8,7 @@ import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLineEdit
 
 from tests.conftest import wait_until
 from tests.fake_bluez import forever
@@ -311,7 +311,7 @@ def test_rules_in_docs(window, monkeypatch):
 
     monkeypatch.setattr(rules, "download_rules", fail)
     window._show_rules("tennis")
-    wait_until(lambda: "online" in docs._message.text())
+    wait_until(lambda: "download" in docs._message.text())
 
     def download():
         folder = rules._folder() / "2027"
@@ -341,6 +341,34 @@ def make_pdf() -> bytes:
     return bytes(buffer.data())
 
 
+def drag(robot_map, begin, end, button=Qt.MouseButton.LeftButton, keys=Qt.KeyboardModifier.NoModifier):
+    """In pixels, from one place on the field to another."""
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QMouseEvent
+
+    types, none = QEvent.Type, Qt.MouseButton.NoButton
+    steps = [begin + (end - begin) * (i / 4) for i in range(1, 5)]
+    events = [(types.MouseButtonPress, begin, button, button)]
+    events += [(types.MouseMove, place, none, button) for place in steps]
+    events.append((types.MouseButtonRelease, end, button, none))
+    for kind, place, pressed, held in events:
+        event = QMouseEvent(kind, place, QPointF(robot_map.mapToGlobal(place)), pressed, held, keys)
+        QApplication.sendEvent(robot_map, event)
+
+
+@pytest.fixture
+def planner(window):
+    """The field in the pop-up, and a function to click on a place on it."""
+    window._field_button.click()
+    window.field._route_button.click()
+    field = window.field.map
+
+    def click(x, y, button=Qt.MouseButton.LeftButton):
+        QTest.mouseClick(field, button, pos=field.to_widget(x, y).toPoint())
+
+    return field, click
+
+
 def test_route(window):
     text = (
         "from pybricks.hubs import PrimeHub\nmy_hub = PrimeHub()\nrobot = DriveBase(1, 2, 3, 4)\ngrab = 1\n"
@@ -351,7 +379,8 @@ def test_route(window):
     window._field_button.click()
     field, panel = window.field, window.field.route_panel
     field._route_button.click()
-    assert panel.isVisible() and not panel._copy_button.isEnabled()
+    dialog = field._route_dialog
+    assert dialog.isVisible() and not panel._copy_button.isEnabled()
 
     def click(x, y, button=Qt.MouseButton.LeftButton):
         QTest.mouseClick(field.map, button, pos=field.map.to_widget(x, y).toPoint())
@@ -360,15 +389,11 @@ def test_route(window):
     click(670, 780)
     assert len(field.map.route.stops) == 2 and field.map.selected == 1
     # between the others
-    click(670, 220)
-    click(900, 400)
-    assert [round(s.x, -2) for s in field.map.route.stops] == [700, 900, 700]
+    click(670, 500)
+    assert [round(s.y, -2) for s in field.map.route.stops] == [200, 500, 800]
     QTest.keyClick(field.map, Qt.Key.Key_Delete)
     assert len(field.map.route.stops) == 2
-    # the field and the buttons stay usable on a laptop
-    window.resize(1280, 720)
-    assert field.map.height() >= 0.7 * field.map.heightForWidth(field.map.width())
-    assert panel.rect().contains(panel._copy_button.geometry())
+    field.map.set_route(field.map.route, 1)
     panel._turn.click()
     panel._heading.setValue(-90)
 
@@ -387,7 +412,16 @@ def test_route(window):
     assert "# turn -90°" in lines
     assert "\n".join(line for line in lines if not line.startswith("#")) == text
 
+    # now the steps are next to the program
+    assert field._route_dialog is None and not dialog.isVisible()
+    assert panel.isVisible() and field.map.isVisible() and field.isAncestorOf(panel)
+    assert not panel.stop_bar.isVisible()
+    window.resize(1280, 720)
+    assert field.map.height() >= 0.7 * field.map.heightForWidth(field.map.width())
+    assert panel.rect().contains(panel._copy_button.geometry())
+
     # change it
+    panel._enlarge.click()
     panel._clear.click()
     panel.routes_wanted.emit()
     panel.open_route("first balls", panel._routes["first balls"])
@@ -405,11 +439,115 @@ def test_route(window):
     assert window._settings.value("wro/unit") == "cm"
 
     # it is still there after a look at something else
-    field._route_button.click()
+    panel._close.click()
     assert field.map.route is None and not panel.isVisible()
     field._route_button.click()
     assert len(field.map.route.stops) == 2
     window.grab()
+
+
+def test_knobs(planner):
+    """The left button makes regular turns, the right one compass turns."""
+    field, click = planner
+    click(520, 220)
+    click(520, 500, Qt.MouseButton.RightButton)
+    assert [s.compass for s in field.route.stops] == [False, True]
+    assert [m.write() for m in field.moves if not m.is_drive] == ["turn to 90°"]
+    place = field.to_widget(field.route.stops[1].x, field.route.stops[1].y)
+    left = place + QPointF(-60, 0)
+
+    drag(field, field._knob_of(field._pose_at(1)), left)
+    assert field.moves[-1].write() == "turn 90°"
+    drag(field, field._knob_of(field._pose_at(1)), left + QPointF(0, -60), Qt.MouseButton.RightButton)
+    assert field.moves[-1].write() == "turn to -135°"
+    drag(field, field._knob_of(field._pose_at(1)), left, keys=Qt.KeyboardModifier.ShiftModifier)
+    assert field.moves[-1].write() == "turn to 180°"
+    # a drag is one step
+    field.undo()
+    assert field.moves[-1].write() == "turn to -135°"
+    field.undo()
+    field.undo()
+    assert field.route.stops[1].turn is None
+    field.redo()
+    assert field.moves[-1].write() == "turn 90°"
+    # back to where it came from
+    drag(field, field._knob_of(field._pose_at(1)), place + QPointF(0, 60))
+    assert field.route.stops[1].turn is None
+
+    # the start has one too
+    start = field.to_widget(field.start.x, field.start.y)
+    drag(field, field._knob_of(field.start), start + QPointF(1, 60))
+    assert field.start.heading == 90 and len(field.route.stops) == 2
+
+
+def test_stops_line_up(planner):
+    field, click = planner
+    click(520, 226)
+    assert field.route.stops[0].y == field.start.y
+    place = field.to_widget(520, 220)
+    drag(field, place, field.to_widget(700, 228), keys=Qt.KeyboardModifier.ControlModifier)
+    assert field.route.stops[0].y != field.start.y
+    # to the start and back, by hand
+    QTest.keyClick(field, Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier)
+    assert field.route.stops[0].x == pytest.approx(710, abs=3)
+    click(field.start.x - 40, field.start.y)
+    assert len(field.route.stops) == 2
+
+
+def test_edit_steps(window, planner):
+    field, click = planner
+    click(520, 220)
+    click(520, 500)
+    panel = window.field.route_panel
+    for row, value, text in (
+        (0, 400, "drive forward 400 mm"),
+        (2, 150, "drive forward 150 mm"),
+        (1, 45, "turn 45°"),
+    ):
+        panel._delegate.edited.emit(row, value)
+        wait_until(lambda row=row, text=text: panel._list.topLevelItem(row).text(0) == text)
+    # what somebody types
+    panel._list.editItem(panel._list.topLevelItem(0))
+    editor = panel._list.findChild(QLineEdit)
+    assert editor.text() == "400"
+    QTest.keyClicks(editor, "300")
+    QTest.keyClick(editor, Qt.Key.Key_Return)
+    wait_until(lambda: panel._list.topLevelItem(0).text(0) == "drive forward 300 mm")
+
+
+def test_robots(window, planner):
+    field, click = planner
+    parts = window.field
+    click(520, 220)
+
+    def set_size(dialog: RobotDialog):
+        dialog.name.setText("Lifter")
+        for number, value in zip(dialog._fields, (160, 120, 40)):
+            number.setValue(value)
+        dialog._finish()
+
+    in_dialog(window, RobotDialog, set_size)
+    parts.add_robot()
+    robot = field.robot
+    assert (robot.name, robot.length, robot.width, robot.front, robot.left) == ("Lifter", 160, 120, 40, 60)
+    # it still stands at the wall, and starts with the same route
+    assert robot.bounds(field.start)[0] == 0
+    assert len(field.route.stops) == 1
+    click(700, 700)
+    parts.choose_robot(parts.robots[0])
+    assert len(field.route.stops) == 1
+    parts.load()
+    assert [r.name for r in parts.robots] == ["Robot", "Lifter"]
+    parts.choose_robot(parts.robots[1])
+    assert len(field.route.stops) == 2
+    in_dialog(window, RobotDialog, lambda dialog: dialog.accept(RobotDialog.REMOVE))
+    parts.set_up_robot()
+    assert [r.name for r in parts.robots] == ["Robot"] and field.robot == parts.robots[0]
+
+    # a file that is not right doesn't stop anything
+    parts.robots_path.write_text('[{"name": 1}]')
+    parts.load()
+    assert field.robot.length == 200
 
 
 def test_positions_in_centimeters(window, tmp_path):
