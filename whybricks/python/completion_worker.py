@@ -29,6 +29,22 @@ def used_memory() -> int:
     return used if sys.platform == "darwin" else used * 1024
 
 
+def survive_damaged_cache() -> None:
+    """The cache on the disk stays damaged if something stops this process while it writes a file."""
+    import parso.cache
+
+    load = parso.cache._load_from_file_system
+
+    def load_or_parse(*args: object, **values: object) -> object:
+        try:
+            return load(*args, **values)
+        except Exception:
+            # parso reads the source again, and replaces the file
+            return None
+
+    parso.cache._load_from_file_system = load_or_parse
+
+
 def find_modules(folders: list[str]) -> set[str]:
     modules = set()
     for folder in map(Path, folders):
@@ -77,6 +93,7 @@ def main() -> None:
     import jedi.api.environment
     import jedi.api.project
 
+    survive_damaged_cache()
     # Use this interpreter. Otherwise jedi goes looking for another one.
     environment = jedi.api.environment.InterpreterEnvironment()
     jedi.api.project.Project.get_environment = lambda self: environment
