@@ -18,7 +18,7 @@ from whybricks.constants import RESOURCES
 from whybricks.creations import Picture, example_tune, write_code
 from whybricks.python.modules import compile_multi_mpy
 from whybricks.python.parameters import prepare
-from whybricks.route import Names, Route, Stop, find_names, write_route, write_turn
+from whybricks.route import Route, Stop, describe_route
 from whybricks.telemetry import Telemetry
 from whybricks.track import ROBOT, Pose, Track
 from whybricks.wro import Origin, to_field
@@ -68,21 +68,23 @@ ROBOT_CODE = """\
 from pybricks.parameters import Direction, Port
 from pybricks.pupdevices import Motor
 from pybricks.robotics import DriveBase
-from pybricks.tools import multitask, run_task, wait
+from pybricks.tools import wait
 
 robot = DriveBase(Motor(Port.A, Direction.COUNTERCLOCKWISE), Motor(Port.B), 56, 112)
 
 
-class Gyro:
-    def heading(self):
-        return START + robot.angle()
+def go(function, value):
+    function(value, wait=False)
+    while not robot.done():
+        show()
+        wait(20)
+    show()
 
 
-class Hub:
-    imu = Gyro()
+def show():
+    print("distance:", robot.distance(), "heading:", START + robot.angle())
 
 
-hub = Hub()
 """
 
 
@@ -155,34 +157,15 @@ def test_route(run, app, is_compass, facing, heading):
     frame = Pose(500, 500, facing - heading)
     route = Route((Stop(900, 500), Stop(900, 800), Stop(700, 600, backwards=True, turn=45)), is_compass)
     code = f"START = {heading}\n{ROBOT_CODE}"
-    names = find_names("robot = DriveBase()\n") if is_compass else Names("robot")
-    code += f"\n{write_turn(names)}\n\n{write_route('drive', route, frame, heading, names)}\n"
-    # straight() and turn() run in pieces, to print the position on the way
-    code += """
-async def show():
-    while True:
-        print("distance:", robot.distance(), "heading:", hub.imu.heading())
-        await wait(20)
-
-for name in ("straight", "turn"):
-    pass
-
-class Printing:
-    def __getattr__(self, name):
-        def call(*values):
-            result = getattr(real, name)(*values, wait=False) if name != "angle" else real.angle()
-            while name != "angle" and not real.done():
-                print("distance:", real.distance(), "heading:", START + real.angle())
-                wait(20)
-            return result
-        return call
-
-real = robot
-robot = Printing()
-Gyro.heading = lambda self: START + real.angle()
-drive()
-print("distance:", real.distance(), "heading:", START + real.angle())
-"""
+    # what a team would make of the pseudo code
+    for _, step in describe_route(route, frame, heading, Origin.START_RIGHT):
+        words = step.replace("°", "").split()
+        if words[0] == "drive":
+            code += f"go(robot.straight, {'-' if words[1] == 'backward' else ''}{words[2]})\n"
+        elif words[1] == "to":
+            code += f"go(robot.turn, ({words[2]} - START - robot.angle() + 180) % 360 - 180)\n"
+        else:
+            code += f"go(robot.turn, {'-' if words[1] == 'left' else ''}{words[2]})\n"
     output = run({"main.py": code})
     telemetry, track = Telemetry(), Track()
     telemetry.added.connect(track.add)

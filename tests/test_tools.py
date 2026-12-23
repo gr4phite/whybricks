@@ -8,6 +8,7 @@ import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
 
 from tests.conftest import wait_until
 from tests.fake_bluez import forever
@@ -143,7 +144,6 @@ def test_robot_can_start_in_any_direction(window):
 def move(widget, position: QPoint):
     from PySide6.QtCore import QEvent
     from PySide6.QtGui import QMouseEvent
-    from PySide6.QtWidgets import QApplication
 
     left = Qt.MouseButton.LeftButton
     point = QPointF(position)
@@ -351,7 +351,7 @@ def test_route(window):
     window._field_button.click()
     field, panel = window.field, window.field.route_panel
     field._route_button.click()
-    assert panel.isVisible() and not panel._put_button.isEnabled()
+    assert panel.isVisible() and not panel._copy_button.isEnabled()
 
     def click(x, y, button=Qt.MouseButton.LeftButton):
         QTest.mouseClick(field.map, button, pos=field.map.to_widget(x, y).toPoint())
@@ -368,26 +368,29 @@ def test_route(window):
     panel._turn.click()
     panel._heading.setValue(-90)
 
-    # names that are something else
-    for name in ("grab", "turn_to", "robot", "for"):
-        panel.name.setText(name)
-        panel._put_button.click()
-        assert window.editor_panel.text == text
-    panel.name.setText("2x")
+    panel.name.setText(" ")
     assert not panel._put_button.isEnabled()
-    panel.name.setText("first")
+    panel.name.setText("first balls")
+    panel._copy_button.click()
+    assert QApplication.clipboard().text().startswith("drive forward 5")
+    assert window.editor_panel.text == text
+
+    # above the line with the cursor, and nothing else changes
+    window.editor_panel.editor.goto_line(4)
     panel._put_button.click()
-    program = window.editor_panel.text
-    assert "robot.turn((heading - my_hub.imu.heading() + 180) % 360 - 180)" in program
-    assert "def first():" in program and "turn_to(-90)" in program
+    lines = window.editor_panel.text.split("\n")
+    assert lines[3] == "# Route first balls:" and lines[-2] == "grab = 1"
+    assert "# turn to -90°" in lines
+    assert "\n".join(line for line in lines if not line.startswith("#")) == text
 
     # change it
     panel._clear.click()
-    panel.open_route("first", panel._routes["first"])
+    panel.routes_wanted.emit()
+    panel.open_route("first balls", panel._routes["first balls"])
     field.map.set_route(field.map.route, 1)
     panel._backwards.click()
     panel._put_button.click()
-    assert window.editor_panel.text.count("def ") == 2 and "straight(-5" in window.editor_panel.text
+    assert window.editor_panel.text.count("# Route") == 1 and "# drive backward 5" in window.editor_panel.text
 
     # it is still there after a look at something else
     field._route_button.click()

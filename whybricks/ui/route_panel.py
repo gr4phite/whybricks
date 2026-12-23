@@ -1,8 +1,6 @@
-"""Plans a route on the field and turns it into code."""
+"""Plans a route on the field and turns it into pseudo code."""
 
-import re
-
-from PySide6.QtCore import QSettings, QSize, Signal
+from PySide6.QtCore import QSettings, QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLineEdit,
@@ -15,16 +13,18 @@ from PySide6.QtWidgets import (
 
 from whybricks.files import FileStorage
 from whybricks.i18n import tr
-from whybricks.route import Route
+from whybricks.route import Route, describe_route
 from whybricks.ui.widgets import DropButton, IconButton, Switch, button, label, scrollable
 from whybricks.ui.wro_dialogs import number_field
-from whybricks.wro import turn_to
 
 
 class RoutePanel(QWidget):
     """The motions of a route, below the field."""
 
     put_wanted = Signal(str, object)
+    copy_wanted = Signal(object)
+    # to look what is in the program now
+    routes_wanted = Signal()
     close_wanted = Signal()
 
     def __init__(self, field_map, storage: FileStorage, settings: QSettings):
@@ -46,8 +46,9 @@ class RoutePanel(QWidget):
         self._list.setRootIsDecorated(False)
         self._list.setHeaderHidden(True)
         self._list.setAccessibleName(tr("route.title"))
-        self._list.setFixedHeight(112)
-        self._list.setColumnCount(2)
+        self._list.setFixedHeight(168)
+        # a stop can take several steps
+        self._list.setSelectionMode(QTreeWidget.SelectionMode.ContiguousSelection)
         self._list.itemSelectionChanged.connect(self._choose)
         self._help = label(tr("route.help"), "help")
         self._compass = Switch(tr("route.compass"))
@@ -66,7 +67,8 @@ class RoutePanel(QWidget):
         self.name.setAccessibleName(tr("creation.name"))
         self.name.textChanged.connect(self._update)
         self.name.returnPressed.connect(self._put)
-        self._put_button = button(tr("creation.put"), self._put, "primary")
+        self._put_button = button(tr("route.addComments"), self._put)
+        self._copy_button = button(tr("route.copy"), self._copy, "primary")
 
         top = QHBoxLayout()
         top.setSpacing(0)
@@ -77,8 +79,8 @@ class RoutePanel(QWidget):
         turn.addWidget(self._heading)
         turn.addStretch()
         end = QHBoxLayout()
-        end.addWidget(self.name, 1)
         end.addWidget(self._put_button)
+        end.addWidget(self._copy_button, 1)
         # small windows don't have enough space for everything
         self._content = QWidget()
         outer = QVBoxLayout(self)
@@ -93,6 +95,7 @@ class RoutePanel(QWidget):
         layout.addWidget(self._backwards)
         layout.addLayout(turn)
         layout.addWidget(self._compass)
+        layout.addWidget(self.name)
         layout.addLayout(end)
         field_map.route_changed.connect(self._update)
         field_map.start_changed.connect(self._update)
@@ -122,6 +125,7 @@ class RoutePanel(QWidget):
         return menu
 
     def _show_menu(self) -> None:
+        self.routes_wanted.emit()
         self.make_menu().exec(self._open.mapToGlobal(self._open.rect().bottomLeft()))
 
     def open_route(self, name: str, route: Route) -> None:
@@ -135,7 +139,7 @@ class RoutePanel(QWidget):
 
     def _choose(self) -> None:
         if not self._is_filling and (items := self._list.selectedItems()):
-            self._map.set_route(self._map.route, self._list.indexOfTopLevelItem(items[0]))
+            self._map.set_route(self._map.route, items[0].data(0, Qt.ItemDataRole.UserRole))
 
     def _change(self, **values: object) -> None:
         if not self._is_filling and self._map.route and self._map.selected >= 0:
@@ -155,14 +159,10 @@ class RoutePanel(QWidget):
         self._compass.setChecked(route.is_compass)
         self._compass.update()
         self._list.clear()
-        heading = self._map.start_heading
-        for i, (stop, leg) in enumerate(zip(route.stops, route.legs(self._map.frame)), 1):
-            turn = leg.heading if route.is_compass else round(turn_to(leg.heading - heading))
-            heading = leg.heading if stop.turn is None else stop.turn
-            key = "route.legCompass" if route.is_compass else "route.leg"
-            item = QTreeWidgetItem(self._list, [f"{i}", tr(key, turn=turn, distance=leg.distance)])
-            item.setSelected(i - 1 == self._map.selected)
-        self._list.resizeColumnToContents(0)
+        for index, text in self._steps():
+            item = QTreeWidgetItem(self._list, [text])
+            item.setData(0, Qt.ItemDataRole.UserRole, index)
+            item.setSelected(index == self._map.selected)
         stops = route.stops
         selected = stops[self._map.selected] if 0 <= self._map.selected < len(stops) else None
         self._help.setVisible(not stops)
@@ -178,9 +178,8 @@ class RoutePanel(QWidget):
             for switch in (self._backwards, self._turn):
                 switch.update()
         self._clear.setEnabled(bool(stops))
-        self._put_button.setEnabled(
-            bool(stops) and bool(re.fullmatch(r"[A-Za-z_]\w*", self.name.text().strip()))
-        )
+        self._copy_button.setEnabled(bool(stops))
+        self._put_button.setEnabled(bool(stops) and bool(self.name.text().strip()))
         self._is_filling = False
         self._content.layout().activate()
         self.setMaximumHeight(self._content.sizeHint().height())
@@ -194,4 +193,11 @@ class RoutePanel(QWidget):
 
     def _put(self) -> None:
         if self._put_button.isEnabled():
-            self.put_wanted.emit(self.name.text().strip(), self._map.route)
+            self.put_wanted.emit(self.name.text().strip(), [text for _, text in self._steps()])
+
+    def _copy(self) -> None:
+        self.copy_wanted.emit([text for _, text in self._steps()])
+
+    def _steps(self) -> list[tuple[int, str]]:
+        field = self._map
+        return describe_route(field.route, field.frame, field.start_heading, field.origin)

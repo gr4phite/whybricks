@@ -8,7 +8,6 @@ import time
 import traceback
 import zipfile
 from datetime import datetime
-from keyword import iskeyword
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QTimer
@@ -44,7 +43,7 @@ from whybricks.python.modules import (
     validate_file_name,
 )
 from whybricks.python.parameters import set_values
-from whybricks.route import TURN_NAME, Route, find_names, find_routes, write_route, write_turn
+from whybricks.route import Written, find_routes, put_route
 from whybricks.telemetry import Telemetry
 from whybricks.ui.camera_dialog import CameraDialog
 from whybricks.ui.creation_dialogs import CreationDialog, PictureDialog, TuneDialog
@@ -443,6 +442,7 @@ class MainWindow(QWidget):
         self.field.camera_wanted.connect(self.map_camera)
         self.field.routes_wanted.connect(self._find_routes)
         self.field.route_wanted.connect(self.put_route)
+        self.field.copy_wanted.connect(self.copy_route)
         self.field.failed.connect(self.show_failure)
         self.field.rules_wanted.connect(self._show_rules)
         self.graph.save_wanted.connect(self.save_telemetry)
@@ -821,48 +821,28 @@ class MainWindow(QWidget):
             return
         self.editor_panel.open(file)
 
-    def _find_routes(self) -> None:
+    def _written_routes(self) -> dict[str, Written]:
         field = self.field.map
-        try:
-            routes = find_routes(self.editor_panel.text, field.frame, field.start_heading)
-        except (SyntaxError, ValueError):
-            routes = {}
-        self.field.route_panel.set_routes(routes)
+        return find_routes(self.editor_panel.text, field.frame, field.start_heading)
 
-    def put_route(self, name: str, route: Route) -> None:
-        """Writes the route as a function in the open program."""
-        field = self.field.map
-        file, source = self.editor_panel.active, self.editor_panel.text
-        try:
-            names = find_names(source)
-            routes = find_routes(source, field.frame, field.start_heading)
-            used = used_names(source)
-        except (SyntaxError, ValueError):
-            self.show_text(tr("creation.failed"), "danger", "creation")
-            return
-        code = write_route(name, route, field.frame, field.start_heading, names)
-        if (
-            iskeyword(name)
-            or name in (TURN_NAME, names.robot, names.hub)
-            or name in used
-            and name not in routes
-        ):
-            self.show_text(tr("creation.usedName", name=name), "danger", "creation")
-            return
-        needs_turn = route.is_compass and TURN_NAME not in used
+    def _find_routes(self) -> None:
+        self.field.route_panel.set_routes({n: w.route for n, w in self._written_routes().items()})
+
+    def put_route(self, name: str, steps: list[str]) -> None:
+        """Writes the pseudo code of a route as comments, above the line with the cursor."""
+        file = self.editor_panel.active
         if not file:
-            QApplication.clipboard().setText(
-                f"{write_turn(names)}\n\n\n{code}\n" if needs_turn else f"{code}\n"
-            )
-            self.show_text(tr("creation.copied"), key="creation")
+            self.copy_route(steps)
             return
-        text, _ = put_code(source, (name,), code if name in routes else f"{code}\n")
-        if needs_turn:
-            text, _ = put_code(text, (TURN_NAME,), f"{write_turn(names)}\n")
+        editor = self.editor_panel.editor
+        old = self._written_routes().get(name)
+        text, line = put_route(self.editor_panel.text, name, steps, old, editor.textCursor().blockNumber())
         self.editor_panel.replace_text(file, text)
-        self.editor_panel.editor.goto_line(text[: text.index(f"def {name}(")].count("\n") + 1)
-        self._find_routes()
-        self._show_added(name, file, f"{name}()", "route")
+        editor.goto_line(line + 1)
+
+    def copy_route(self, steps: list[str]) -> None:
+        QApplication.clipboard().setText("\n".join(steps) + "\n")
+        self.show_text(tr("route.copied"), key="creation")
 
     def _show_added(self, name: str, file: str, call: str, icon_name: str) -> None:
         toast = Toast(self.toaster, "primary", icon_name)

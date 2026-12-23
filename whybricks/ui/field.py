@@ -518,8 +518,9 @@ class Field(QWidget):
     failed = Signal(str, Exception)
     rules_wanted = Signal(str)
     camera_wanted = Signal()
-    # the name of a function and what is planned, to put it in the program
+    # the name and the pseudo code of a route, to put it in the program
     route_wanted = Signal(str, object)
+    copy_wanted = Signal(object)
     # the program can have routes to go on with
     routes_wanted = Signal()
 
@@ -574,6 +575,8 @@ class Field(QWidget):
         self.route_panel = RoutePanel(self.map, storage, settings)
         self.route_panel.hide()
         self.route_panel.put_wanted.connect(self.route_wanted.emit)
+        self.route_panel.copy_wanted.connect(self.copy_wanted.emit)
+        self.route_panel.routes_wanted.connect(self.routes_wanted.emit)
         self.route_panel.close_wanted.connect(self._toggle_route)
         self._draw_button = IconButton("dice", "", self.draw)
         self._info = label("", "muted")
@@ -893,8 +896,6 @@ class Field(QWidget):
         self._route_button.setAccessibleName(tr(name))
         self._route_button.color = ORANGE if is_on else None
         self._route_button.update()
-        if is_on:
-            self.routes_wanted.emit()
         self._update_info()
 
     # menus
@@ -965,6 +966,8 @@ class Field(QWidget):
     def set_origin(self, origin: Origin) -> None:
         self.map.origin = origin
         self._set("origin", origin.value)
+        # the route has positions too
+        self.map.route_changed.emit()
         self.map.update()
 
     def set_up_robot(self) -> None:

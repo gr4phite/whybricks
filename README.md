@@ -47,9 +47,18 @@ scroll over it or right-click it to turn it. If it starts backwards or sideways 
 `reset_heading()` for that, enter the same number under *Robot and start position*. With the graph open, point at a
 moment there to see where the robot was.
 
-**Routes.** The route button lets you click the places to drive to. *Save in program* writes them as a function with the
-turns and distances. With *Compass turns*, the robot turns to a direction on the field with its gyro, so small mistakes
-don't add up. *Open* shows the routes that are in the program, to change them.
+**Routes.** The route button lets you click the places to drive to. Below the field, it says what the robot has to do,
+in words, so that you can use your own functions for it:
+
+```
+drive forward 570 mm to x 570, y 0
+turn to 90°
+drive forward 560 mm to x 570, y 560
+```
+
+*Copy* puts this on the clipboard. *Add as comments* writes it in the program, above the cursor, and *Open* shows such a
+route on the field again. With *Compass turns*, a turn is to a direction on the field. Without it, it is an angle, such
+as `turn right 90°`. The positions count from where you chose in the options.
 
 **Clock.** It starts with the program, or when the program prints `start` on its own line, for example after waiting
 for a button. RoboMission takes 2:00. For Double Tennis, the dice button draws the balls and a time from 1:00 to 2:00.
