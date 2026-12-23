@@ -380,7 +380,7 @@ def test_route(window):
     panel._put_button.click()
     lines = window.editor_panel.text.split("\n")
     assert lines[3] == "# Route first balls:" and lines[-2] == "grab = 1"
-    assert "# turn to -90°" in lines
+    assert "# turn -90°" in lines
     assert "\n".join(line for line in lines if not line.startswith("#")) == text
 
     # change it

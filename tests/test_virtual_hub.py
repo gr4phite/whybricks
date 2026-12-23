@@ -155,7 +155,8 @@ def test_route(run, app, is_compass, facing, heading):
     """The simulated robot ends up where the route on the field does, and the field shows it there."""
     start = Pose(500, 500, facing)
     frame = Pose(500, 500, facing - heading)
-    route = Route((Stop(900, 500), Stop(900, 800), Stop(700, 600, backwards=True, turn=45)), is_compass)
+    route = Route((Stop(900, 500), Stop(900, 800), Stop(700, 600, backwards=True, turn=45)), True)
+    route = route.with_compass(is_compass, frame, heading)
     code = f"START = {heading}\n{ROBOT_CODE}"
     # what a team would make of the pseudo code
     for _, step in describe_route(route, frame, heading):
@@ -165,7 +166,7 @@ def test_route(run, app, is_compass, facing, heading):
         elif words[1] == "to":
             code += f"go(robot.turn, ({words[2]} - START - robot.angle() + 180) % 360 - 180)\n"
         else:
-            code += f"go(robot.turn, {'-' if words[1] == 'left' else ''}{words[2]})\n"
+            code += f"go(robot.turn, {words[1]})\n"
     output = run({"main.py": code})
     telemetry, track = Telemetry(), Track()
     telemetry.added.connect(track.add)

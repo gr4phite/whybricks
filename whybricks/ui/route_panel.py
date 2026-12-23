@@ -33,7 +33,7 @@ class RoutePanel(QWidget):
         self._settings = settings
         self._is_filling = False
         # to go on where it was closed
-        self.last = Route(is_compass=settings.value("wro/compass", True, bool))
+        self.last = Route(is_compass=settings.value("wro/compassTurns", False, bool))
         self._routes: dict[str, Route] = {}
 
         self._open = DropButton("route", tr("creation.open"), self._show_menu)
@@ -146,9 +146,13 @@ class RoutePanel(QWidget):
             self._map.set_route(self._map.route.change(self._map.selected, **values), self._map.selected)
 
     def _change_compass(self, on: bool) -> None:
-        self._settings.setValue("wro/compass", on)
-        if not self._is_filling and self._map.route is not None:
-            self._map.set_route(Route(self._map.route.stops, on), self._map.selected)
+        if self._is_filling:
+            return
+        self._settings.setValue("wro/compassTurns", on)
+        if self._map.route is not None:
+            field = self._map
+            route = field.route.with_compass(on, field.frame, field.start_heading)
+            field.set_route(route, field.selected)
 
     def _update(self) -> None:
         route = self._map.route
@@ -169,6 +173,8 @@ class RoutePanel(QWidget):
         self._list.setVisible(bool(stops))
         for widget in (self._backwards, self._turn, self._heading):
             widget.setVisible(selected is not None)
+        self._turn.setText(tr("route.turnTo" if route.is_compass else "route.turn"))
+        self._turn.updateGeometry()
         if selected:
             self._backwards.setChecked(selected.backwards)
             self._turn.setChecked(selected.turn is not None)

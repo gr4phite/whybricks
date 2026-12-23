@@ -52,13 +52,13 @@ in words, so that you can use your own functions for it:
 
 ```
 drive forward 570 mm
-turn to 90°
+turn 90°
 drive forward 560 mm
 ```
 
 *Copy* puts this on the clipboard. *Add as comments* writes it in the program, above the cursor, and *Open* shows such a
-route on the field again. With *Compass turns*, a turn is to a direction on the field. Without it, it is an angle, such
-as `turn right 90°`. The options of the field have a choice
+route on the field again. Turns are relative, and to the left is negative. With *Compass turns*, it says the direction on the field instead,
+such as `turn to 90°`. The options of the field have a choice
 between mm and cm. That is only for what the field shows, so programs still print positions in mm.
 
 **Clock.** It starts with the program, or when the program prints `start` on its own line, for example after waiting

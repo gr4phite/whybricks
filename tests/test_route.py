@@ -8,7 +8,8 @@ from whybricks.wro import Unit
 
 FRAME = Pose(100, 200, 0)
 # right, down and then backwards to the left, facing right
-ROUTE = Route((Stop(400, 200), Stop(400, 500, turn=0), Stop(300, 500, backwards=True)))
+ROUTE = Route((Stop(400, 200), Stop(400, 500, turn=-90), Stop(300, 500, backwards=True)))
+COMPASS = ROUTE.with_compass(True, FRAME, 0)
 
 
 def steps(route, frame=FRAME, heading=0, unit=Unit.MM):
@@ -19,35 +20,40 @@ def comments(name, lines):
     return "\n".join(f"# {line}" for line in (f"Route {name}:", *lines))
 
 
-def test_compass_turns():
+def test_steps():
     assert steps(ROUTE) == [
         "drive forward 300 mm",
-        "turn to 90°",
+        "turn 90°",
         "drive forward 300 mm",
-        "turn to 0°",
+        "turn -90°",
         "drive backward 100 mm",
     ]
     assert [i for i, _ in describe_route(ROUTE, FRAME, 0)] == [0, 1, 1, 1, 2]
 
 
-def test_turns_by_an_angle():
-    lines = steps(Route(ROUTE.stops, False))
-    assert [line for line in lines if "turn" in line] == ["turn right 90°", "turn left 90°"]
+def test_compass_turns():
+    assert [line for line in steps(COMPASS) if "turn" in line] == ["turn to 90°", "turn to 0°"]
+    assert COMPASS.with_compass(False, FRAME, 0) == ROUTE
+
+
+def test_relative_turns_stay_when_a_stop_moves():
+    route = Route((Stop(400, 200, turn=90),)).change(0, x=100, y=500)
+    assert steps(route)[-1] == "turn 90°"
 
 
 def test_centimeters():
     route = Route((Stop(400, 200), Stop(400, 456, backwards=True)))
     lines = steps(route, unit=Unit.CM)
-    assert lines == ["drive forward 30 cm", "turn to -90°", "drive backward 25.6 cm"]
+    assert lines == ["drive forward 30 cm", "turn -90°", "drive backward 25.6 cm"]
     # both can be read again, whatever is chosen now
     found = find_routes(comments("a", lines), FRAME, 0)["a"].route
-    assert steps(found) == ["drive forward 300 mm", "turn to -90°", "drive backward 256 mm"]
+    assert steps(found) == ["drive forward 300 mm", "turn -90°", "drive backward 256 mm"]
 
 
 def test_robot_that_starts_backwards():
     # it faces left, and calls that 180, so to the right is 0
     lines = steps(Route((Stop(400, 200),)), heading=180)
-    assert lines == ["turn to 0°", "drive forward 300 mm"]
+    assert lines == ["turn 180°", "drive forward 300 mm"]
     lines = steps(Route((Stop(400, 200, backwards=True),)), heading=180)
     assert lines == ["drive backward 300 mm"]
 
@@ -55,7 +61,7 @@ def test_robot_that_starts_backwards():
 @pytest.mark.parametrize("is_compass", [True, False])
 @pytest.mark.parametrize("frame, heading", [(FRAME, 0), (Pose(1000, 700, 90), -90)])
 def test_pseudo_code_and_back(is_compass, frame, heading):
-    route = Route(ROUTE.stops, is_compass)
+    route = ROUTE.with_compass(is_compass, frame, heading)
     lines = steps(route, frame, heading)
     # the rest can have mistakes
     ((name, found),) = find_routes(f"a b(\n{comments('first balls', lines)}\ngo()\n", frame, heading).items()
@@ -92,5 +98,12 @@ def test_rounding_does_not_add_up():
 
 def test_only_a_turn():
     lines = steps(Route((Stop(101, 200, turn=90),)))
-    assert lines == ["turn to 90°"]
+    assert lines == ["turn 90°"]
     assert find_routes(comments("a", lines), FRAME, 0)["a"].route.stops[0].turn == 90
+
+
+def test_turns_after_each_other():
+    route = Route((Stop(400, 200, turn=45), Stop(400, 500)))
+    lines = steps(route)
+    assert lines[1:3] == ["turn 45°", "turn 45°"]
+    assert [s.turn for s in find_routes(comments("a", lines), FRAME, 0)["a"].route.stops] == [45, None]

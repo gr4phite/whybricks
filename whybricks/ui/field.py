@@ -316,6 +316,7 @@ class FieldMap(QWidget):
                     pen.setStyle(Qt.PenStyle.DashLine)
                 painter.setPen(pen)
                 painter.drawLine(places[i], places[i + 1])
+        headings = self.route.headings(self.frame, self.start_heading)
         for i, stop in enumerate(self.route.stops):
             place = places[i + 1]
             painter.setPen(QPen(QColor("#1c2127" if i == self.selected else "#ffffff"), 2))
@@ -326,7 +327,7 @@ class FieldMap(QWidget):
                 QRectF(place.x() - 9, place.y() - 9, 18, 18), Qt.AlignmentFlag.AlignCenter, str(i + 1)
             )
             if stop.turn is not None:
-                angle = math.radians(self.frame.heading + stop.turn)
+                angle = math.radians(self.frame.heading + headings[i][1])
                 end = place + QPointF(math.cos(angle), math.sin(angle)) * 24
                 painter.setPen(QPen(QColor(CAMERA_BLUE), 3))
                 painter.drawLine(place + (end - place) * 0.45, end)

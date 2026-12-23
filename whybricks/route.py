@@ -22,7 +22,7 @@ class Stop:
     x: float
     y: float
     backwards: bool = False
-    # the direction to turn to after it arrived, as the program counts it
+    # how far to turn after it arrived, or with compass turns, the direction to turn to
     turn: int | None = None
 
 
@@ -36,7 +36,8 @@ class Leg:
 @dataclass(frozen=True)
 class Route:
     stops: tuple[Stop, ...] = ()
-    is_compass: bool = True
+    # turns to a direction instead of by an angle
+    is_compass: bool = False
 
     def legs(self, frame: Pose) -> list[Leg]:
         """What to drive from the start. The heading of the frame is what the program calls 0."""
@@ -52,6 +53,29 @@ class Route:
             # go on from where the rounded numbers lead, so that mistakes don't add up
             x, y = _drive(x, y, leg, frame)
         return result
+
+    def headings(self, frame: Pose, start_heading: float) -> list[tuple[int, int]]:
+        """The heading at each stop: on arrival and after the last turn there."""
+        result = []
+        heading = round(turn_to(start_heading))
+        for stop, leg in zip(self.stops, self.legs(frame)):
+            arrival = leg.heading if abs(leg.distance) >= SHORTEST else heading
+            heading = arrival
+            if stop.turn is not None:
+                heading = round(turn_to(stop.turn if self.is_compass else arrival + stop.turn))
+            result.append((arrival, heading))
+        return result
+
+    def with_compass(self, is_compass: bool, frame: Pose, start_heading: float) -> "Route":
+        """The same motions, written in the other way."""
+        if is_compass == self.is_compass:
+            return self
+        stops = []
+        for stop, (arrival, last) in zip(self.stops, self.headings(frame, start_heading)):
+            if stop.turn is not None:
+                stop = replace(stop, turn=last if is_compass else round(turn_to(last - arrival)))
+            stops.append(stop)
+        return Route(tuple(stops), is_compass)
 
     def change(self, index: int, **values: object) -> "Route":
         stops = list(self.stops)
@@ -89,23 +113,24 @@ def describe_route(
         if angle and route.is_compass:
             steps.append((index, f"turn to {wanted}°"))
         elif angle:
-            steps.append((index, f"turn {'right' if angle > 0 else 'left'} {abs(angle)}°"))
+            # to the right is positive, as in Pybricks
+            steps.append((index, f"turn {angle}°"))
         heading = wanted
 
-    for i, (stop, leg) in enumerate(zip(route.stops, route.legs(frame))):
+    headings = route.headings(frame, start_heading)
+    for i, (leg, (arrival, last)) in enumerate(zip(route.legs(frame), headings)):
         if abs(leg.distance) >= SHORTEST:
-            turn(i, leg.heading)
+            turn(i, arrival)
             way = "forward" if leg.distance > 0 else "backward"
             steps.append((i, f"drive {way} {unit.write(abs(leg.distance))} {unit.value}"))
-        if stop.turn is not None:
-            turn(i, stop.turn)
+        turn(i, last)
     return steps
 
 
 HEADER = re.compile(r"([ \t]*)#[ \t]*Route (\S.*?):[ \t]*")
 STEP = re.compile(
     r"[ \t]*#[ \t]*(?:drive (?P<way>forward|backward) (?P<distance>\d+(?:\.\d+)?) (?P<unit>mm|cm)[ \t]*"
-    r"|turn (?P<side>to|right|left) (?P<angle>-?\d+)°?[ \t]*)"
+    r"|turn (?P<to>to )?(?P<angle>-?\d+)°?[ \t]*)"
 )
 
 
@@ -139,25 +164,32 @@ def find_routes(source: str, frame: Pose, start_heading: float) -> dict[str, Wri
 
 
 def _read_steps(steps: list[re.Match], frame: Pose, start_heading: float) -> Route:
-    x, y, heading = frame.x, frame.y, start_heading
+    is_compass = any(step["to"] for step in steps)
+    x, y, heading = frame.x, frame.y, round(start_heading)
     stops: list[Stop] = []
-    is_compass, turned = True, False
+    # what the last turn was, until it is clear if it belongs to a stop
+    pending: int | None = None
+
+    def add_turn(angle: int) -> None:
+        # without a place to drive to, it turns where it is
+        if not stops:
+            stops.append(Stop(x, y))
+        stops[-1] = replace(stops[-1], turn=angle)
+
     for step in steps:
         if step["way"]:
             distance = round(float(step["distance"]) * (10 if step["unit"] == "cm" else 1))
             distance = distance if step["way"] == "forward" else -distance
             x, y = _drive(x, y, Leg(heading, distance), frame)
             stops.append(Stop(x, y, distance < 0))
-            turned = False
+            pending = None
             continue
-        angle = int(step["angle"])
-        is_compass = is_compass and step["side"] == "to"
-        heading = {"to": angle, "right": heading + angle, "left": heading - angle}[step["side"]]
-        turned = True
-    if turned:
-        # without a place to drive to, it turns where it is
-        stops = stops or [Stop(x, y)]
-        stops[-1] = replace(stops[-1], turn=round(turn_to(heading)))
+        if pending is not None:
+            add_turn(pending)
+        pending = int(step["angle"])
+        heading = pending if step["to"] else heading + pending
+    if pending is not None:
+        add_turn(pending)
     return Route(tuple(stops), is_compass)
 
 
