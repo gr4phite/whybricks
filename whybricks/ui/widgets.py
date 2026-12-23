@@ -610,7 +610,7 @@ class Dialog(QWidget):
 
     def refresh(self) -> None:
         """Call this when the contents changed size."""
-        QTimer.singleShot(0, self._place_if_visible)
+        QTimer.singleShot(0, self, self._place_if_visible)
 
     def _place_if_visible(self) -> None:
         if self.isVisible():

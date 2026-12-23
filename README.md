@@ -49,6 +49,78 @@ These are normal prints, so the program works the same in Pybricks Code. A line 
 and numbers. `time` is optional and in milliseconds. Without it, the graph uses the time when the numbers arrive,
 which is less precise over Bluetooth. Scroll to zoom, drag to move and double-click to see everything again.
 
+## Parameters
+
+The *Parameters* button lists the numbers at the top of your program that have a name in capitals, such as
+`KP = 2.5`. Change them there, and a running program gets the new values the next time it calls `wait()`. *Save in
+program* writes them to the file.
+
+To choose which numbers are listed, name them in a comment. The rest is left out, and names don't have to be in
+capitals then:
+
+```python
+#@param SPEED, kp
+SPEED = 300
+kp = 2.5
+WHEEL = 56
+```
+
+A `#@param` without names, behind a number, does the same for that number. For numbers in an imported file, put the
+comment in that file.
+
+Comments do nothing in Pybricks Code, so the program works the same there, and your files stay as they are. Only the
+copy that goes to the hub gets the code that listens for new values, and only while the panel is open. Before a
+competition, run the program once with the panel closed.
+
+It doesn't work for programs that read input themselves, or on the Move Hub. A value that is only used once, for
+example in `drive_base.settings(SPEED)` before the loop, has no effect until the next run.
+
+## World Robot Olympiad
+
+The field button above the terminal opens a field with a match clock, for RoboSports Double Tennis and RoboMission.
+
+**Position.** The field shows where the robot thinks it is. Print its position in mm, with the heading in degrees:
+
+```python
+print("x:", x, "y:", y, "heading:", hub.imu.heading())
+```
+
+If your program doesn't keep track of its position, print this and Whybricks works it out:
+
+```python
+print("distance:", drive_base.distance(), "heading:", hub.imu.heading())
+```
+
+Other things show up too, such as `print("ball x:", 300, "ball y:", -50)`. Drag the robot to where it starts, and
+scroll over it or right-click it to turn it. If it starts backwards or sideways and your program calls
+`reset_heading()` for that, enter the same number under *Robot and start position*. With the graph open, point at a
+moment there to see where the robot was.
+
+**Clock.** It starts with the program, or when the program prints `start` on its own line, for example after waiting
+for a button. RoboMission takes 2:00. For Double Tennis, the dice button draws the balls and a time from 1:00 to 2:00.
+The robot goes on when the time is up, unless you turn on *Stop the robot when the time is up*.
+
+**Scores.** These are in `runs.csv` in the project, and the missions are in `missions.txt`.
+
+**Rules.** The menu above the documentation has the rules of the newest season. They are downloaded from WRO the first
+time and work offline after that, as do the RoboMission mats.
+
+All of this is for practice. RoboMission doesn't allow Bluetooth during a round, and in RoboSports the robots may only
+talk to each other.
+
+## Camera mapping
+
+This works out which place on the field each pixel of a camera shows. Open a picture from the camera, and click at least
+four points in it that you can also find on the field. You can also split the picture into columns, to see which part of
+the field each one covers. *Put in program* adds `camera_to_field(u, v)` and `camera_column(u)`.
+
+It only holds for things on the ground, and a lens that bends straight lines makes it less precise.
+
+## Pixel art and melodies
+
+Under *Settings → Tools*, or in the menu when you right-click the program. They become lists in your program that work
+in Pybricks Code too, and you can open them again to change them.
+
 ## Hubs
 
 | | Bluetooth | USB | Install Pybricks | Restore LEGO firmware |
@@ -75,9 +147,11 @@ hub, which can also fail in the ways that real ones do. It needs `dbus-daemon`.
 
 - `whybricks/hub`: protocol, Bluetooth, USB and firmware. Runs asyncio on its own thread (`runner.py`).
   `session.py` is what the user interface talks to.
-- `whybricks/python`: compiling, and code completion in a separate process.
+- `whybricks/python`: compiling, parameters, and code completion in a separate process.
 - `whybricks/files.py`, `whybricks/git.py`: the open project.
 - `whybricks/telemetry.py`: finds the numbers for graphs in the output.
+- `whybricks/track.py`, `whybricks/wro.py`, `whybricks/rules.py`, `whybricks/camera.py`: the tools for WRO.
+- `whybricks/creations.py`: pictures and melodies as code.
 - `whybricks/ui`: Qt widgets. Colors are in `theme.py` and icons are drawn in `resources/icons.txt`.
 - `whybricks/resources/en.json`: all texts.
 

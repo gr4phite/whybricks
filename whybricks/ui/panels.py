@@ -1,20 +1,24 @@
 """The parts of the main window around the editor."""
 
 import math
+from pathlib import Path
 
-from PySide6.QtCore import QEvent, QMimeData, QRectF, QSettings, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QActionGroup, QColor, QDrag, QPainter
+from PySide6.QtCore import QEvent, QMimeData, QModelIndex, QRectF, QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QActionGroup, QColor, QDrag, QImage, QPainter
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMenu,
     QVBoxLayout,
     QWidget,
 )
 
-from whybricks.constants import LEGO, URL_COMMUNITY, URL_LEARN, VENDOR
+from whybricks import rules
+from whybricks.constants import LEGO, URL_COMMUNITY, URL_LEARN, URL_WRO_QUESTIONS, VENDOR
 from whybricks.files import FileStorage
+from whybricks.hub.runner import AsyncRunner, UiCaller
 from whybricks.hub.session import HubSession, Link
 from whybricks.i18n import tr
 from whybricks.python.completion import CompletionEngine, CompletionStatus
@@ -305,6 +309,9 @@ class Settings(QWidget):
     restore_wanted = Signal()
     about_wanted = Signal()
     desktop_wanted = Signal()
+    picture_wanted = Signal()
+    tune_wanted = Signal()
+    camera_wanted = Signal()
 
     def __init__(self, can_install_app: bool):
         super().__init__()
@@ -328,6 +335,11 @@ class Settings(QWidget):
         )
         layout.addWidget(self.install_button)
         layout.addWidget(self.restore_button)
+
+        group(tr("settings.tools.title"))
+        layout.addWidget(MenuButton("picture", tr("editor.picture"), self.picture_wanted.emit))
+        layout.addWidget(MenuButton("music", tr("editor.tune"), self.tune_wanted.emit))
+        layout.addWidget(MenuButton("camera", tr("camera.menu"), self.camera_wanted.emit))
 
         group(tr("settings.languageAndAppearance.title"))
         self._dark = MenuButton("moon", "", lambda: theme.set_dark(not theme.dark))
@@ -505,19 +517,168 @@ class Welcome(QWidget):
 
 
 class Docs(QFrame):
-    """The documentation. It is loaded when it is shown for the first time."""
+    """The documentation and the WRO rules. Each is loaded when it is shown for the first time."""
 
-    def __init__(self) -> None:
+    def __init__(self, runner: AsyncRunner) -> None:
         super().__init__()
+        self._runner = runner
+        self._ui = UiCaller(self)
         self.setObjectName("docs")
         self._view = None
+        self._rules = None
         self._page_wanted = "index.html"
+        # which rules to show, or nothing for the documentation
+        self._rules_wanted = ""
+        self._shown_rules: Path | None = None
+        self._busy = False
+        self._choice = DropButton("manual", tr("docs.choose"), self._show_menu)
+        self._search = QLineEdit()
+        self._search.setPlaceholderText(tr("docs.search"))
+        self._search.setAccessibleName(tr("docs.search"))
+        self._search.setClearButtonEnabled(True)
+        self._search.setFixedWidth(150)
+        self._search.returnPressed.connect(self._find_next)
+        self._message = label("", "muted")
+        self._message.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._message.setMargin(20)
+        row = QHBoxLayout()
+        row.setContentsMargins(4, 4, 4, 4)
+        row.addWidget(self._choice, 1)
+        row.addWidget(self._search)
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
+        self._layout.setSpacing(0)
+        self._layout.addLayout(row)
+        self._layout.addWidget(self._message, 1)
+        self._update()
 
     def showEvent(self, event) -> None:
+        self._show_wanted()
+
+    def _show_wanted(self) -> None:
+        if not self.isVisible():
+            return
+        if self._rules_wanted:
+            self._load_rules()
+            return
         if self._view is None:
             self._load()
+        self._update()
+
+    def _update(self, message: str = "") -> None:
+        name = self._rules_wanted
+        self._choice.setText(tr(f"docs.wro.{name}" if name else "docs.pybricks"))
+        self._message.setText(message)
+        self._message.setVisible(bool(message))
+        self._search.setVisible(bool(name) and not message)
+        if self._view:
+            self._view.setVisible(not name and not message)
+        if self._rules:
+            self._rules.setVisible(bool(name) and not message)
+
+    # choice
+
+    def _show_menu(self) -> None:
+        self.make_menu().exec(self._choice.mapToGlobal(self._choice.rect().bottomLeft()))
+
+    def make_menu(self) -> QMenu:
+        menu = QMenu(self)
+        group = QActionGroup(menu)
+
+        def add(name: str, text: str) -> None:
+            action = menu.addAction(text)
+            action.setCheckable(True)
+            action.setChecked(name == self._rules_wanted)
+            group.addAction(action)
+            action.triggered.connect(lambda: self.open_rules(name))
+
+        add("", tr("docs.pybricks"))
+        season = rules.season()
+        menu.addSeparator()
+        title = tr("docs.wro.titleSeason", season=season) if season else tr("docs.wro.title")
+        menu.addAction(title).setEnabled(False)
+        for name, file_name in rules.RULES.items():
+            # extra tasks come out later
+            if not name.endswith("-extra") or rules.find(file_name):
+                add(name, tr(f"docs.wro.{name}"))
+        menu.addSeparator()
+        questions = menu.addAction(icon("share"), tr("docs.wro.questions"))
+        questions.triggered.connect(lambda: open_url(URL_WRO_QUESTIONS))
+        update = menu.addAction(icon("cloud-download"), tr("docs.wro.update"))
+        update.setEnabled(not self._busy)
+        update.triggered.connect(self._update_rules)
+        return menu
+
+    def open_rules(self, name: str) -> None:
+        self._rules_wanted = name
+        self._update()
+        self._show_wanted()
+
+    # rules
+
+    def _update_rules(self) -> None:
+        self._rules_wanted = self._rules_wanted or "mission"
+        self._download()
+
+    def _load_rules(self) -> None:
+        path = rules.find(rules.RULES[self._rules_wanted])
+        if not path:
+            if rules.has_rules():
+                self._update(tr("docs.wro.missing", season=rules.season()))
+            else:
+                self._download()
+            return
+        if self._rules is None:
+            from PySide6.QtPdf import QPdfDocument, QPdfSearchModel
+            from PySide6.QtPdfWidgets import QPdfView
+
+            self._document = QPdfDocument(self)
+            self._rules = QPdfView()
+            self._rules.setDocument(self._document)
+            self._rules.setPageMode(QPdfView.PageMode.MultiPage)
+            self._rules.setZoomMode(QPdfView.ZoomMode.FitToWidth)
+            self._rules.setFrameShape(QFrame.Shape.NoFrame)
+            self._results = QPdfSearchModel(self)
+            self._results.setDocument(self._document)
+            self._rules.setSearchModel(self._results)
+            self._search.textChanged.connect(self._start_search)
+            self._layout.addWidget(self._rules, 1)
+        if self._shown_rules != path:
+            self._shown_rules = path
+            self._document.load(str(path))
+            self._start_search(self._search.text())
+        self._update()
+
+    def _download(self) -> None:
+        if not self._busy:
+            self._busy = True
+            future = self._runner.in_thread(rules.download_rules)
+            future.add_done_callback(lambda f: self._ui(lambda: self._did_download(f.exception())))
+        self._update(tr("docs.wro.downloading"))
+
+    def _did_download(self, error: Exception | None) -> None:
+        self._busy = False
+        self._shown_rules = None
+        if not self._rules_wanted:
+            return
+        if error:
+            self._update(tr("docs.wro.failed"))
+        else:
+            self._show_wanted()
+
+    def _start_search(self, text: str) -> None:
+        self._results.setSearchString(text if len(text) > 1 else "")
+        self._result = -1
+
+    def _find_next(self) -> None:
+        count = self._results.rowCount(QModelIndex())
+        if count:
+            self._result = (self._result + 1) % count
+            self._rules.setCurrentSearchResultIndex(self._result)
+            result = self._results.resultAtIndex(self._result)
+            self._rules.pageNavigator().jump(result)
+
+    # documentation
 
     def _load(self) -> None:
         # this takes a while and most of the memory of the app
@@ -543,12 +704,14 @@ class Docs(QFrame):
         self._view.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self._view.loadFinished.connect(self._apply_theme)
         theme.changed.connect(self._apply_theme)
-        self._layout.addWidget(self._view)
+        self._layout.addWidget(self._view, 1)
         self.open(self._page_wanted)
 
     def open(self, page: str) -> None:
         """Shows a page, which can be something like tools/index.html#name."""
         self._page_wanted = page
+        if self._rules_wanted:
+            self.open_rules("")
         if self._view:
             path, _, anchor = page.partition("#")
             url = QUrl.fromLocalFile(str(VENDOR / "docs" / path))
@@ -572,6 +735,11 @@ class CameraView(QWidget):
         self._image = None
         self._select = IconButton("camera", tr("camera.select"), self._choose, "#abb3bf")
         self._select.setParent(self)
+
+    @property
+    def picture(self) -> QImage | None:
+        """What the camera sees now, if it is on."""
+        return QImage(self._image) if self._image is not None and not self._image.isNull() else None
 
     def resizeEvent(self, event) -> None:
         self._select.move(self.width() - 40, 8)

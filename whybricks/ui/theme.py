@@ -256,7 +256,8 @@ def style_sheet(c: Colors) -> str:
     QToolTip {{ background: #404854; color: #f6f7f9; border: none; padding: 6px 8px; }}
     #window, #statusFill {{ background: {c.main}; }}
     #sidebar, #docs {{ background: {c.background}; }}
-    #graph {{ background: {c.terminal}; }}
+    #graph, #field {{ background: {c.terminal}; }}
+    #clock {{ font-size: 34px; font-weight: 600; }}
     #tabbar {{ background: {c.tabs}; }}
     #statusbar {{ background: {ORANGE}; }}
     #statusbar * {{ color: {ON_ORANGE}; }}
@@ -298,16 +299,19 @@ def style_sheet(c: Colors) -> str:
     QPushButton[kind="hub"]:checked {{ background: {c.pressed}; }}
     QPushButton[kind="hub"]:disabled {{ background: transparent; }}
 
-    QLineEdit {{
+    QLineEdit, QSpinBox, QPlainTextEdit[role="input"] {{
         background: {c.input}; border: 1px solid {c.control_border}; border-radius: 2px;
         padding: 0 9px; min-height: 28px; selection-background-color: {c.active}; selection-color: {c.on_active};
     }}
-    QLineEdit:focus {{ border-color: {c.active}; }}
+    QLineEdit:focus, QSpinBox:focus, QPlainTextEdit[role="input"]:focus {{ border-color: {c.active}; }}
     QLineEdit[invalid="true"] {{ border-color: {RED}; }}
 
     QListWidget, QTextBrowser, QTreeWidget {{
         background: {c.input}; border: 1px solid {c.divider}; outline: none;
         selection-background-color: {c.active}; selection-color: {c.on_active};
+    }}
+    QHeaderView::section {{
+        background: {c.card_header}; color: {c.muted}; border: none; border-bottom: 1px solid {c.divider}; padding: 5px 6px;
     }}
     QListWidget::item {{ min-height: 28px; padding-left: 6px; }}
     QListWidget::item:hover {{ background: {c.hover}; }}

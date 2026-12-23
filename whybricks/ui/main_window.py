@@ -10,14 +10,25 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QTimer
-from PySide6.QtGui import QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QIcon, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
 from whybricks import desktop
+from whybricks.camera import CODE_NAMES, load_camera, save_camera, write_camera_code
 from whybricks.constants import APP_NAME, URL_BLUETOOTH_HELP
+from whybricks.creations import (
+    Picture,
+    find_creations,
+    put_code,
+    put_in_program,
+    write_call,
+    write_code,
+    write_test,
+)
 from whybricks.files import FileStorage
 from whybricks.hub import ble, flash_ble, usb
 from whybricks.hub import protocol as pb
+from whybricks.hub.protocol import HubKind
 from whybricks.hub.runner import AsyncRunner
 from whybricks.hub.session import HubSession, Link, Runtime, Transport
 from whybricks.i18n import percent, tr
@@ -29,7 +40,10 @@ from whybricks.python.modules import (
     compile_mpy,
     validate_file_name,
 )
+from whybricks.python.parameters import Key, Value, set_values
 from whybricks.telemetry import Telemetry
+from whybricks.ui.camera_dialog import CameraDialog
+from whybricks.ui.creation_dialogs import CreationDialog, PictureDialog, TuneDialog
 from whybricks.ui.dialogs import (
     AboutDialog,
     DeleteDialog,
@@ -44,11 +58,13 @@ from whybricks.ui.dialogs import (
 )
 from whybricks.ui.editor_panel import EditorPanel
 from whybricks.ui.editor_tools import make_template
+from whybricks.ui.field import Field
 from whybricks.ui.firmware_dialog import FirmwareDialog, InstallJob, RestoreJob
 from whybricks.ui.git_panel import GitPanel
 from whybricks.ui.graph import Graph
 from whybricks.ui.installer import Installer
 from whybricks.ui.panels import CameraView, Docs, Explorer, Settings, StatusBar
+from whybricks.ui.parameters_panel import ParametersPanel
 from whybricks.ui.projects import ProjectMenu, remember_project
 from whybricks.ui.terminal import Terminal
 from whybricks.ui.theme import app_pixmap, theme
@@ -78,6 +94,8 @@ class MainWindow(QWidget):
         self.engine = CompletionEngine(self)
         self._last_runtime = self.session.runtime
         self._is_new_run = False
+        self._can_follow = False
+        self._is_test = False
         self._known_usb: set[usb.UsbHub] | None = None
         self.projects = ProjectMenu(self, settings)
 
@@ -103,6 +121,7 @@ class MainWindow(QWidget):
     def _build(self) -> None:
         self.explorer_button = ToolbarButton("files", tr("toolbar/buttons/explorer.label"))
         self.settings_button = ToolbarButton("cog", tr("toolbar/buttons/settings.label"))
+        self.parameters_button = ToolbarButton("sliders", tr("toolbar/buttons/parameters.label"))
         self.usb_button = ToolbarButton("usb-disconnected", tr("toolbar/buttons/usb.label"))
         self.bluetooth_button = ToolbarButton("bluetooth-disconnected", tr("toolbar/buttons/bluetooth.label"))
         self.run_button = ToolbarButton("run", tr("toolbar/buttons/run.label"))
@@ -112,7 +131,7 @@ class MainWindow(QWidget):
         toolbar = QHBoxLayout()
         toolbar.setContentsMargins(15, 10, 15, 10)
         toolbar.setSpacing(20)
-        toolbar.addWidget(ToolbarGroup(self.explorer_button, self.settings_button))
+        toolbar.addWidget(ToolbarGroup(self.explorer_button, self.parameters_button, self.settings_button))
         toolbar.addWidget(ToolbarGroup(self.usb_button, self.bluetooth_button))
         toolbar.addWidget(ToolbarGroup(self.run_button, self.stop_button, self.repl_button))
         toolbar.addStretch()
@@ -124,6 +143,8 @@ class MainWindow(QWidget):
         self._sidebar.setFixedWidth(250)
         self._sidebar.addWidget(self.explorer)
         self._sidebar.addWidget(self.settings_panel)
+        self.parameters_panel = ParametersPanel()
+        self._sidebar.addWidget(self.parameters_panel)
 
         self.editor_panel = EditorPanel(self._storage, self.engine, self._settings, self)
         self.camera = CameraView(self._settings)
@@ -132,13 +153,19 @@ class MainWindow(QWidget):
         self.telemetry = Telemetry(self)
         self.graph = Graph(self.telemetry)
         self.graph.hide()
-        self.docs = Docs()
+        self.field = Field(self.telemetry, self._storage, self._settings, self._runner, self)
+        self.field.hide()
+        self.docs = Docs(self._runner)
         self.docs.hide()
 
-        # editor | camera
+        # camera above field
+        self._side = Splitter(Qt.Orientation.Vertical)
+        self._side.addWidget(self.camera)
+        self._side.addWidget(self.field)
+        # editor | camera and field
         self._upper = Splitter(Qt.Orientation.Horizontal)
         self._upper.addWidget(self.editor_panel)
-        self._upper.addWidget(self.camera)
+        self._upper.addWidget(self._side)
         # terminal | graph
         self._lower = Splitter(Qt.Orientation.Horizontal)
         self._lower.addWidget(self.terminal)
@@ -165,7 +192,7 @@ class MainWindow(QWidget):
         self._outer = Splitter(Qt.Orientation.Horizontal)
         self._outer.addWidget(left)
         self._outer.addWidget(self.docs)
-        for splitter in (self._upper, self._lower, self._middle, self._outer):
+        for splitter in (self._side, self._upper, self._lower, self._middle, self._outer):
             splitter.setStretchFactor(0, 1)
             splitter.setStretchFactor(1, 0)
 
@@ -179,12 +206,20 @@ class MainWindow(QWidget):
         self._docs_button = FloatingButton("manual", self._above)
         self._terminal_button = FloatingButton("console", self._above)
         self._graph_button = FloatingButton("graph", self._above)
+        self._field_button = FloatingButton("field", self._above)
         self._camera_button = FloatingButton("camera", self._above)
-        self._floating = (self._docs_button, self._terminal_button, self._graph_button, self._camera_button)
+        self._floating = (
+            self._docs_button,
+            self._terminal_button,
+            self._graph_button,
+            self._field_button,
+            self._camera_button,
+        )
         self._above.installEventFilter(self)
 
         for splitter, name, default in (
-            (self._upper, "camera", 30),
+            (self._upper, "camera", 40),
+            (self._side, "field", 50),
             (self._middle, "terminal", 20),
             (self._lower, "graph", 60),
             (self._outer, "docs", 30),
@@ -192,13 +227,18 @@ class MainWindow(QWidget):
             splitter.splitterMoved.connect(lambda *_, s=splitter, n=name: self._save_split(s, n))
             splitter.share = float(self._settings.value(f"split/{name}", default))
         panel = self._settings.value("window/sidebar", "settings_panel")
-        if panel in ("explorer", "settings_panel"):
+        if panel in ("explorer", "settings_panel", "parameters_panel"):
             self.show_sidebar(panel)
         else:
             self._sidebar.hide()
         self.terminal.setVisible(self._settings.value("window/terminal", True, bool))
         self.graph.setVisible(self._settings.value("window/graph", False, bool))
+        self.field.setVisible(self._settings.value("window/field", False, bool))
+        self._hide_empty()
+
+    def _hide_empty(self) -> None:
         self._lower.setVisible(not (self.terminal.isHidden() and self.graph.isHidden()))
+        self._side.setVisible(not (self.camera.isHidden() and self.field.isHidden()))
 
     def _save_split(self, splitter: Splitter, name: str) -> None:
         sizes = splitter.sizes()
@@ -207,7 +247,7 @@ class MainWindow(QWidget):
             self._settings.setValue(f"split/{name}", splitter.share)
 
     def _apply_splits(self) -> None:
-        for splitter in (self._outer, self._middle, self._lower, self._upper):
+        for splitter in (self._outer, self._middle, self._lower, self._upper, self._side):
             total = (
                 splitter.width() if splitter.orientation() == Qt.Orientation.Horizontal else splitter.height()
             )
@@ -216,7 +256,7 @@ class MainWindow(QWidget):
 
     def _place_floating(self) -> None:
         x = self._above.width() - 5 - 45 * len(self._floating)
-        if self._docs_button.isVisible() and not self.camera.isVisible():
+        if self._docs_button.isVisible() and not self._side.isVisible():
             bar = self.editor_panel.editor.verticalScrollBar()
             if self.editor_panel.active and bar.isVisible():
                 x -= 8
@@ -239,6 +279,7 @@ class MainWindow(QWidget):
     def show_sidebar(self, panel: str) -> None:
         self._sidebar.setCurrentWidget(getattr(self, panel))
         self._sidebar.show()
+        self._update_parameters()
         self._settings.setValue("window/sidebar", panel)
         self._update_views()
 
@@ -252,16 +293,18 @@ class MainWindow(QWidget):
 
     def _toggle_view(self, view: QWidget, splitter: Splitter) -> None:
         view.setVisible(view.isHidden())
-        self._lower.setVisible(not (self.terminal.isHidden() and self.graph.isHidden()))
+        self._hide_empty()
         self._apply_splits()
         self._settings.setValue("window/terminal", not self.terminal.isHidden())
         self._settings.setValue("window/graph", not self.graph.isHidden())
+        self._settings.setValue("window/field", not self.field.isHidden())
         self._update_views()
         QTimer.singleShot(0, self._place_floating)
 
     def _update_views(self) -> None:
         for b, panel, name in (
             (self.explorer_button, "explorer", "explorer"),
+            (self.parameters_button, "parameters_panel", "parameters"),
             (self.settings_button, "settings_panel", "settings"),
         ):
             shown = not self._sidebar.isHidden() and self._sidebar.currentWidget() is getattr(self, panel)
@@ -271,6 +314,7 @@ class MainWindow(QWidget):
                 (self._docs_button, self.docs, "docs"),
                 (self._terminal_button, self.terminal, "terminal"),
                 (self._graph_button, self.graph, "graph"),
+                (self._field_button, self.field, "field"),
                 (self._camera_button, self.camera, "camera"),
             ):
                 shown = not view.isHidden()
@@ -284,6 +328,7 @@ class MainWindow(QWidget):
 
     def _connect(self) -> None:
         self.explorer_button.clicked.connect(lambda: self._toggle_sidebar("explorer"))
+        self.parameters_button.clicked.connect(lambda: self._toggle_sidebar("parameters_panel"))
         self.settings_button.clicked.connect(lambda: self._toggle_sidebar("settings_panel"))
         self.bluetooth_button.clicked.connect(self._toggle_bluetooth)
         self.usb_button.clicked.connect(self._toggle_usb)
@@ -293,7 +338,8 @@ class MainWindow(QWidget):
         self._docs_button.clicked.connect(lambda: self._toggle_view(self.docs, self._outer))
         self._terminal_button.clicked.connect(lambda: self._toggle_view(self.terminal, self._middle))
         self._graph_button.clicked.connect(lambda: self._toggle_view(self.graph, self._lower))
-        self._camera_button.clicked.connect(lambda: self._toggle_view(self.camera, self._upper))
+        self._field_button.clicked.connect(lambda: self._toggle_view(self.field, self._side))
+        self._camera_button.clicked.connect(lambda: self._toggle_view(self.camera, self._side))
 
         for key, action in (
             ("F5", self.run_program),
@@ -336,6 +382,12 @@ class MainWindow(QWidget):
         self.settings_panel.about_wanted.connect(lambda: AboutDialog(self).popup())
         self.settings_panel.desktop_wanted.connect(self._install_desktop)
 
+        self.parameters_panel.send_wanted.connect(self.session.send_input)
+        self.parameters_panel.save_wanted.connect(self.save_parameters)
+        self._parameters_timer = QTimer(self, singleShot=True, interval=400)
+        self._parameters_timer.timeout.connect(self._update_parameters)
+        self.editor_panel.editor.textChanged.connect(self._parameters_timer.start)
+
         self.editor_panel.active_changed.connect(self._active_changed)
         self.editor_panel.failed.connect(self.show_failure)
         self.editor_panel.file_in_use.connect(
@@ -349,13 +401,23 @@ class MainWindow(QWidget):
             lambda name: self.show_text(tr("editor.noDefinition", name=name), key="definition")
         )
         self.editor_panel.editor.check_wanted.connect(self.check_syntax)
+        for source in (self.editor_panel.editor, self.settings_panel):
+            source.picture_wanted.connect(lambda: self.make_creation(PictureDialog))
+            source.tune_wanted.connect(lambda: self.make_creation(TuneDialog))
 
         self.terminal.typed.connect(self._send_input)
         self.terminal.is_file = self._storage.exists
         self.terminal.line_wanted.connect(self.goto)
         self.session.output.connect(self.terminal.write)
         self.session.output.connect(lambda text: self.telemetry.write(text, time.monotonic()))
-        self.session.changed.connect(self._clear_telemetry)
+        self.session.changed.connect(self._follow_program)
+        # look at the graph to see where the robot was
+        self.graph.plot.hovered.connect(lambda: self.field.look_back(self.graph.plot.hovered_time))
+        self.field.stop_wanted.connect(self.session.stop_program)
+        for source in (self.field, self.settings_panel):
+            source.camera_wanted.connect(self.map_camera)
+        self.field.failed.connect(self.show_failure)
+        self.field.rules_wanted.connect(self._show_rules)
         self.graph.save_wanted.connect(self.save_telemetry)
         self.session.repl_started.connect(self._focus_terminal)
         self.session.changed.connect(self._update)
@@ -411,6 +473,8 @@ class MainWindow(QWidget):
             )
 
         self.explorer.set_main(self.main_program)
+        if hasattr(self, "_parameters_timer"):
+            self._parameters_timer.start()
         program = self.main_program or self.editor_panel.active
         run = "toolbar/buttons/run.tooltip."
         self.run_button.set_state(
@@ -517,15 +581,46 @@ class MainWindow(QWidget):
         self.editor_panel.save()
         files = self.editor_panel.contents()
         if name in files:
+            self.field.program = name
+            if self._tweaks:
+                info = self.session.info
+                can_listen = (
+                    info.file_format == pb.FileFormat.MULTI_MPY6 and info.pnp_id.product != HubKind.MOVE
+                )
+                files = self.parameters_panel.prepare(files, name, can_listen)
             self.session.run_program(name, files[name], files)
         else:
             self.show_failure("notifications.editor.failedToOpenFile", OSError(name))
+
+    @property
+    def _tweaks(self) -> bool:
+        """Values only count while the panel is there, or it would not be clear what runs."""
+        return not self._sidebar.isHidden() and self._sidebar.currentWidget() is self.parameters_panel
+
+    def _update_parameters(self) -> None:
+        if self._tweaks and self.session.runtime not in (Runtime.LOADING, Runtime.RUNNING, Runtime.STOPPING):
+            program = self.main_program or self.editor_panel.active
+            self.parameters_panel.show_program(self.editor_panel.contents(), program)
+
+    def save_parameters(self, values: dict[Key, Value]) -> None:
+        """Writes the values from the panel to the files."""
+        files = self.editor_panel.contents()
+        program = self.parameters_panel.program
+        try:
+            for name, text in set_values(files, program, values).items():
+                if self.editor_panel.is_open(name):
+                    self.editor_panel.replace_text(name, text)
+                else:
+                    self._storage.write(name, text)
+        except OSError as e:
+            self.show_error(e)
+        self.parameters_panel.show_program(self.editor_panel.contents(), program)
 
     def _send_input(self, text: str) -> None:
         if not self.session.send_input(text):
             self.terminal.ring()
 
-    def _clear_telemetry(self) -> None:
+    def _follow_program(self) -> None:
         """Starts over for each program, also if the button on the hub started it."""
         runtime = self.session.runtime
         if runtime == self._last_runtime:
@@ -533,14 +628,26 @@ class MainWindow(QWidget):
         self._last_runtime = runtime
         if runtime == Runtime.LOADING:
             self._is_new_run = True
+            self._can_follow = not self._is_test
+            self._is_test = False
             self.telemetry.clear()
         elif runtime == Runtime.RUNNING:
             # output can be faster than the news that the program is running
             if not self._is_new_run:
                 self.telemetry.clear()
+                self.field.program = ""
             self._is_new_run = False
+            # not if it was already running before, and not for the REPL
+            if self._can_follow:
+                self._can_follow = False
+                self.field.program_started()
         elif runtime == Runtime.IDLE:
             self._is_new_run = False
+            self._can_follow = True
+            self.field.program_ended()
+            self.parameters_panel.program_ended()
+        elif runtime != Runtime.UNKNOWN:
+            self._can_follow = False
 
     def save_telemetry(self) -> None:
         name = f"{self._storage.folder.name}-{datetime.now():%Y-%m-%d_%H-%M-%S}.csv"
@@ -560,6 +667,11 @@ class MainWindow(QWidget):
         if self.docs.isHidden():
             self._toggle_view(self.docs, self._outer)
 
+    def _show_rules(self, name: str) -> None:
+        self.docs.open_rules(name)
+        if self.docs.isHidden():
+            self._toggle_view(self.docs, self._outer)
+
     def goto(self, name: str, line: int) -> None:
         if self.editor_panel.open(name):
             self.editor_panel.editor.goto_line(line)
@@ -572,6 +684,102 @@ class MainWindow(QWidget):
             self.toaster.dismiss("mpy.error")
         except CompileError as e:
             self.show_alert("compile_error", {"error": e})
+
+    def make_creation(self, kind: type[CreationDialog]) -> None:
+        """Draws a picture or makes a tune, and puts it in the open program."""
+        name, source = self.editor_panel.active, self.editor_panel.text
+        is_picture = kind is PictureDialog
+        existing = {}
+        if name:
+            try:
+                found = find_creations(source)
+            except (SyntaxError, ValueError):
+                self.show_text(tr("creation.failed"), "danger", "creation")
+                return
+            existing = {n: f for n, f in found.items() if isinstance(f.creation, Picture) == is_picture}
+        dialog = kind(self, existing, bool(name))
+        line = self.editor_panel.editor.textCursor().blockNumber() + 1
+        for old, place in existing.items():
+            if place.first_line <= line <= place.last_line:
+                dialog.open_existing(old)
+
+        product = lambda: self.session.info.pnp_id.product  # noqa: E731
+
+        def update() -> None:
+            can_do = product() == HubKind.PRIME or product() == HubKind.EV3 and not is_picture
+            dialog.set_can_test(self.session.can_run and can_do)
+
+        def test(creation: object) -> None:
+            self._is_test = True
+            hub = "EV3Brick" if product() == HubKind.EV3 else "PrimeHub"
+            self.session.run_program("test.py", write_test(creation, hub), {})
+
+        dialog.test_wanted.connect(test)
+        self.session.changed.connect(update)
+        update()
+        try:
+            result = dialog.exec()
+        finally:
+            self.session.changed.disconnect(update)
+        if not result:
+            return
+        new, creation = result
+        call = write_call(new, creation)
+        if not name:
+            # nothing is open, so there is only the clipboard
+            QApplication.clipboard().setText(f"{write_code(new, creation)}\n")
+            self.show_text(tr("creation.copied"), key="creation")
+            return
+        text, line = put_in_program(source, new, creation)
+        self.editor_panel.replace_text(name, text)
+        self.editor_panel.editor.goto_line(line)
+        toast = Toast(self.toaster, "primary", "picture" if is_picture else "music")
+        toast.add_text(tr("creation.added", name=new, fileName=name, code=f"<br><code>{call}</code>"))
+        copy = lambda: QApplication.clipboard().setText(call)  # noqa: E731
+        toast.add_buttons(("duplicate", tr("creation.copyCall"), copy, True))
+        self.toaster.show_toast(toast, "creation", 15000)
+
+    def map_camera(self) -> None:
+        """Finds out which place on the field each pixel of a camera shows."""
+        path = self.field.camera_path
+        picture_path = path.with_suffix(".png")
+        try:
+            camera = load_camera(path)
+        except (OSError, ValueError) as e:
+            self.show_failure("camera.failed", e)
+            camera = None
+        name = self.editor_panel.active
+        result = CameraDialog(
+            self,
+            self._settings,
+            self.field.map,
+            camera,
+            QImage(str(picture_path)) if camera else QImage(),
+            self.camera.picture,
+            has_program=bool(name),
+        ).exec()
+        if not result:
+            return
+        camera, picture, wants_code = result
+        try:
+            save_camera(path, camera)
+            if not picture.save(str(picture_path)):
+                raise OSError(picture_path.name)
+        except OSError as e:
+            self.show_failure("camera.failed", e)
+            return
+        self.field.load_camera()
+        if self.field.isHidden():
+            self._toggle_view(self.field, self._side)
+        if wants_code:
+            code = write_camera_code(camera, self.field.map.origin)
+            try:
+                text, line = put_code(self.editor_panel.text, CODE_NAMES, code)
+            except (SyntaxError, ValueError):
+                self.show_text(tr("creation.failed"), "danger", "creation")
+                return
+            self.editor_panel.replace_text(name, text)
+            self.editor_panel.editor.goto_line(line)
 
     # firmware
 
@@ -615,6 +823,7 @@ class MainWindow(QWidget):
         remember_project(self._settings, self._storage.folder)
         self.setWindowTitle(f"{self._storage.folder.name} – {APP_NAME}")
         self.editor_panel.restore()
+        self.field.load()
         self.git.refresh()
 
     # files

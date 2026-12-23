@@ -99,6 +99,8 @@ class CodeEditor(QPlainTextEdit):
     completion_wanted = Signal(bool)
     signature_wanted = Signal()
     palette_wanted = Signal()
+    picture_wanted = Signal()
+    tune_wanted = Signal()
     check_wanted = Signal()
     find_wanted = Signal(bool)
     goto_wanted = Signal()
@@ -731,6 +733,8 @@ class CodeEditor(QPlainTextEdit):
         add(tr("editor.selectAll"), "blank", "Ctrl-A", True, self.selectAll)
         menu.addSeparator()
         add(tr("editor.definition"), "code", "F12", True, self.definition_wanted.emit)
+        add(tr("editor.picture"), "picture", "", True, self.picture_wanted.emit)
+        add(tr("editor.tune"), "music", "", True, self.tune_wanted.emit)
         menu.addSeparator()
         add(tr("editor.undo"), "undo", "Ctrl-Z", document.isUndoAvailable(), self.undo)
         add(tr("editor.redo"), "redo", "Ctrl-Shift-Z", document.isRedoAvailable(), self.redo)
@@ -1036,12 +1040,14 @@ def commands(editor: CodeEditor) -> list[tuple[str, str, Callable[[], None]]]:
         ("Copy line down", "Shift+Alt+Down", lambda: editor._copy_lines(1)),
         ("Copy line up", "Shift+Alt+Up", lambda: editor._copy_lines(-1)),
         ("Delete line", "Ctrl+Shift+K", editor._delete_lines),
+        (tr("editor.picture"), "", editor.picture_wanted.emit),
         ("Expand line selection", "Ctrl+L", editor._select_line),
         ("Find", "Ctrl+F", lambda: editor.find_wanted.emit(False)),
         ("Fold", "Ctrl+Shift+[", lambda: editor._fold_here(True)),
         (tr("editor.definition"), "F12", editor.definition_wanted.emit),
         ("Go to line", "Ctrl+G", editor.goto_wanted.emit),
         ("Indent line", "Ctrl+]", lambda: editor._indent_lines(1)),
+        (tr("editor.tune"), "", editor.tune_wanted.emit),
         ("Move line down", "Alt+Down", lambda: editor._move_lines(1)),
         ("Move line up", "Alt+Up", lambda: editor._move_lines(-1)),
         ("Outdent line", "Ctrl+[", lambda: editor._indent_lines(-1)),

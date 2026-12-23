@@ -1,0 +1,336 @@
+"""The field, parameters and other tools, with a virtual hub."""
+
+# ruff: noqa: F811
+
+import asyncio
+
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QImage
+from PySide6.QtTest import QTest
+
+from tests.conftest import wait_until
+from tests.fake_bluez import forever
+from tests.test_app import connect, in_dialog, window  # noqa: F401
+from tests.test_camera import SEEN, see
+from whybricks import rules
+from whybricks.creations import find_creations
+from whybricks.hub.session import Runtime
+from whybricks.track import ROBOT, Pose
+from whybricks.ui.camera_dialog import CameraDialog
+from whybricks.ui.creation_dialogs import PictureDialog, TuneDialog
+from whybricks.ui.wro_dialogs import (
+    MissionScoreDialog,
+    RobotDialog,
+    RunsDialog,
+    SheetDialog,
+    TennisScoreDialog,
+)
+from whybricks.wro import MATCH_TIMES, START_ZONES, ClockState, Game, Origin, load_runs, to_field
+
+
+def run(window, text=""):
+    window._storage.write("main.py", text)
+    window.editor_panel.open("main.py")
+    wait_until(window.run_button.isEnabled)
+    window.run_program()
+
+
+def stop(window):
+    wait_until(window.stop_button.isEnabled)
+    window.session.stop_program()
+    wait_until(lambda: window.session.runtime == Runtime.IDLE)
+
+
+async def drive(hub):
+    hub.print("start\r\n")
+    for i in range(10):
+        hub.print(f"x: {i * 10} y: 0 heading: 0\r\n")
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(3600)
+
+
+def test_match(bluez, window):
+    hub = bluez.add_hub()
+    hub.program = drive
+    connect(window)
+    field = window.field
+    # nothing happens as long as it is closed
+    run(window)
+    wait_until(lambda: len(window.telemetry.rows) == 10)
+    assert field.clock.state == ClockState.READY
+    stop(window)
+
+    window._field_button.click()
+    assert field.isVisible()
+    field._draw_button.click()
+    assert len(field.map.balls.orange) == 9 and field.clock.length in MATCH_TIMES
+    run(window)
+    wait_until(lambda: field.clock.is_running and len(window.telemetry.rows) == 10)
+    assert field.map.pose_of(ROBOT) == Pose(START_ZONES[0].x + 90, START_ZONES[0].y, 0)
+
+    # a match goes on without this robot
+    stop(window)
+    wait_until(lambda: window.session.runtime == Runtime.IDLE)
+    assert field.clock.is_running
+
+    # by default, the end of a match leaves the robot alone
+    run(window)
+    wait_until(lambda: window.session.runtime == Runtime.RUNNING)
+    field.clock.length = 0
+    wait_until(lambda: field.clock.state == ClockState.DONE)
+    QTest.qWait(100)
+    assert window.session.runtime == Runtime.RUNNING
+    window._settings.setValue("wro/stop", True)
+    field.clock.start()
+    wait_until(lambda: window.session.runtime == Runtime.IDLE)
+    window.grab()
+
+
+def test_mission_ends_with_the_program(bluez, window):
+    hub = bluez.add_hub()
+    hub.program = forever
+    connect(window)
+    window._field_button.click()
+    window.field.set_game(Game.EMPTY)
+    assert window.field.clock.length == 120
+    run(window)
+    wait_until(lambda: window.field.clock.is_running)
+    stop(window)
+    wait_until(lambda: window.field.clock.state == ClockState.DONE)
+
+
+def test_robot_can_start_in_any_direction(window):
+    window._field_button.click()
+    field = window.field
+    robot_map = field.map
+    robot_map.turn(180)
+    robot_map.turn(-90)
+    assert robot_map.start.heading == 90
+    # it stays turned when it is dragged into a start zone
+    zone = START_ZONES[1]
+    begin = robot_map.to_widget(robot_map.start.x, robot_map.start.y).toPoint()
+    end = robot_map.to_widget(zone.x + 15, zone.y - 10).toPoint()
+    QTest.mousePress(robot_map, Qt.MouseButton.LeftButton, pos=begin)
+    move(robot_map, end)
+    QTest.mouseRelease(robot_map, Qt.MouseButton.LeftButton, pos=end)
+    assert robot_map.start == Pose(zone.x, zone.y, 90)
+
+    # facing down, so forward is down
+    window.telemetry.write("x: 100 y: 0 heading: 0\n", 0)
+    pose = robot_map.pose_of(ROBOT)
+    assert (round(pose.x), round(pose.y), pose.heading) == (zone.x, zone.y + 100, 90)
+
+    # the program knows that it is turned, so forward is still to the right
+    def choose(dialog: RobotDialog):
+        dialog._fields[-1].setValue(90)
+        dialog._finish()
+
+    in_dialog(window, RobotDialog, choose)
+    field.set_up_robot()
+    window.telemetry.write("x: 100 y: 0 heading: 90\n", 0)
+    pose = robot_map.pose_of(ROBOT)
+    assert (round(pose.x), round(pose.y), pose.heading) == (zone.x + 100, zone.y, 90)
+    # it is remembered for the project
+    field.load()
+    assert robot_map.start == Pose(zone.x, zone.y, 90) and robot_map.start_heading == 90
+
+
+def move(widget, position: QPoint):
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+
+    left = Qt.MouseButton.LeftButton
+    point = QPointF(position)
+    place = QPointF(widget.mapToGlobal(position))
+    event = QMouseEvent(QEvent.Type.MouseMove, point, place, left, left, Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(widget, event)
+
+
+def test_scores(window):
+    field = window.field
+
+    def enter(dialog: TennisScoreDialog):
+        dialog.orange.field.setValue(2)
+        assert dialog._result.text().startswith("0 : 4")
+        dialog._note.setText("good")
+        dialog._finish()
+
+    in_dialog(window, TennisScoreDialog, enter)
+    field.enter_score()
+    next(d for d in window.findChildren(RunsDialog) if d.isVisible()).reject()
+
+    field.set_game(Game.EMPTY)
+
+    def write(dialog: SheetDialog):
+        dialog.input.setPlainText("Tower")
+        assert not dialog._accept.isEnabled()
+        dialog.input.setPlainText("Tower: 20 x 2\nNotes: black, white")
+        dialog._accept.click()
+
+    def count(dialog: MissionScoreDialog):
+        ((_, counter),) = dialog._counters
+        counter._plus.click()
+        counter._plus.click()
+        assert not counter._plus.isEnabled()
+        dialog._finish()
+
+    in_dialog(window, SheetDialog, write)
+    in_dialog(window, MissionScoreDialog, count)
+    field.enter_score()
+    runs = load_runs(window._storage.folder / "runs.csv")
+    assert [(r.game, r.score, r.against, r.note) for r in runs] == [
+        ("tennis", 0, 4, "good"),
+        ("empty", 40, None, ""),
+    ]
+    field.draw()
+    assert sorted(field._order[0][1]) == ["black", "white"]
+
+
+def test_parameters(bluez, window):
+    received = []
+
+    async def listen(hub):
+        while True:
+            received.append((await hub.read_stdin()).decode())
+
+    hub = bluez.add_hub()
+    hub.program = listen
+    connect(window)
+    text = "from pybricks.tools import wait\nKP = 2.5\nON = True\nwhile True:\n    wait(10)\n"
+    window._storage.write("main.py", text)
+    window.editor_panel.open("main.py")
+    window.parameters_button.click()
+    panel = window.parameters_panel
+    wait_until(lambda: len(panel.rows) == 2)
+    row = panel.rows[0]
+    row.field.setText("3")
+    QTest.keyClick(row.field, Qt.Key.Key_Return)
+    assert panel.values == {("main.py", "KP"): 3.0}
+
+    run(window, text)
+    wait_until(lambda: panel.is_live and window.session.runtime == Runtime.RUNNING)
+    assert "_whybricks" in hub.modules()
+    QTest.keyClick(row.field, Qt.Key.Key_Up)
+    panel.rows[1].switch.click()
+    wait_until(lambda: "".join(received) == "0 KP 3.1\n0 ON False\n")
+    # files only change if the user wants that
+    assert window.editor_panel.text == text
+    panel._save.click()
+    assert window.editor_panel.text == text.replace("2.5", "3.1").replace("True\nwhile", "False\nwhile")
+    assert not panel.values
+
+    stop(window)
+    wait_until(lambda: not panel.is_live)
+    # without the panel, programs are not changed
+    window.parameters_button.click()
+    run(window, text)
+    wait_until(lambda: window.session.runtime == Runtime.RUNNING)
+    assert list(hub.modules()) == ["main"]
+
+
+def test_picture_and_melody(bluez, window):
+    hub = bluez.add_hub()
+    window._storage.write("main.py", "from pybricks.hubs import PrimeHub\n")
+    window.editor_panel.open("main.py")
+    connect(window)
+
+    def draw(dialog: PictureDialog):
+        QTest.mouseClick(dialog._grid, Qt.MouseButton.LeftButton, pos=QPoint(10, 10))
+        dialog._add_button.click()
+        dialog._change("right")
+        dialog.name.setText("DOT")
+        dialog._finish()
+
+    in_dialog(window, PictureDialog, draw)
+    window.make_creation(PictureDialog)
+
+    def compose(dialog: TuneDialog):
+        grid = dialog._grid
+        QTest.mouseClick(grid, Qt.MouseButton.LeftButton, pos=QPoint(grid.LEFT + 5, 5))
+        dialog._finish()
+
+    in_dialog(window, TuneDialog, compose)
+    window.make_creation(TuneDialog)
+    found = find_creations(window.editor_panel.text)
+    assert list(found) == ["MELODY", "DOT"]
+    assert [f[0][:2] for f in found["DOT"].creation.frames] == [(100, 0), (0, 100)]
+    assert len(found["MELODY"].creation.notes) == 1
+    assert not hub.modules()
+
+
+def test_camera(window):
+    window._storage.write("main.py", "import umath\n")
+    window.editor_panel.open("main.py")
+    robot = Pose(500, 400, -90)
+
+    def match(dialog: CameraDialog):
+        assert not dialog._save.isEnabled()
+        picture = QImage(320, 240, QImage.Format.Format_RGB32)
+        picture.fill(0xFFFFFF)
+        dialog.set_picture(picture)
+        dialog._map.set_start(robot)
+        for place in SEEN:
+            on_field = to_field(Pose(*place), robot, Origin.START_RIGHT)
+            dialog._picture.pressed.emit(QPointF(*see(*place)))
+            dialog._map.pressed.emit(QPointF(on_field.x, on_field.y))
+        assert dialog.camera.average_error() < 1
+        dialog._hover_picture(QPointF(*see(300, 50)))
+        assert "300 mm ahead and 50 mm to the right" in dialog._readout.text()
+        dialog._columns.field.setValue(3)
+        window.grab()
+        dialog._finish(True)
+
+    in_dialog(window, CameraDialog, match)
+    window.map_camera()
+    assert (window._storage.folder / "camera.png").exists()
+    assert len(window.field.map.camera.lines) == 2
+    names = {}
+    exec(window.editor_panel.text.replace("import umath", ""), names)
+    x, y = names["camera_to_field"](*see(300, 50))
+    assert (round(x), round(y)) == (300, 50)
+
+    # doing it again replaces the code
+    in_dialog(window, CameraDialog, lambda dialog: dialog._finish(True))
+    window.map_camera()
+    text = window.editor_panel.text
+    assert text.count("CAMERA = (") == text.count("def camera_column") == text.count("# For pictures") == 1
+
+
+def test_rules_in_docs(window, monkeypatch):
+    docs = window.docs
+    window.show()
+
+    def fail():
+        raise OSError("offline")
+
+    monkeypatch.setattr(rules, "download_rules", fail)
+    window._show_rules("tennis")
+    wait_until(lambda: "online" in docs._message.text())
+
+    def download():
+        folder = rules._folder() / "2027"
+        folder.mkdir(parents=True)
+        (folder / rules.COMPLETE).touch()
+        for name in ("tennis", "mission"):
+            (folder / f"{rules.RULES[name]}.pdf").write_bytes(make_pdf())
+
+    monkeypatch.setattr(rules, "download_rules", download)
+    docs.open_rules("tennis")
+    wait_until(lambda: docs._rules is not None and docs._document.pageCount() == 1)
+    assert docs._rules.isVisible()
+    docs.open_rules("senior")
+    assert "2027" in docs._message.text()
+
+
+def make_pdf() -> bytes:
+    from PySide6.QtCore import QBuffer
+    from PySide6.QtGui import QPainter, QPdfWriter
+
+    buffer = QBuffer()
+    buffer.open(QBuffer.OpenModeFlag.WriteOnly)
+    writer = QPdfWriter(buffer)
+    painter = QPainter(writer)
+    painter.drawText(100, 100, "rules")
+    painter.end()
+    return bytes(buffer.data())

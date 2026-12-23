@@ -38,6 +38,8 @@ CTRL = Qt.KeyboardModifier.ControlModifier
 def window(app, tmp_path, monkeypatch):
     monkeypatch.setattr("whybricks.hub.usb.find_hubs", lambda: [])
     monkeypatch.setenv("WHYBRICKS_FILES", str(tmp_path / "projects"))
+    monkeypatch.setenv("WHYBRICKS_WRO", str(tmp_path / "wro"))
+    monkeypatch.setattr("whybricks.ui.sounds.play", lambda name: None)
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     settings.setValue("appearance/darkMode", False)
     theme.load(settings)

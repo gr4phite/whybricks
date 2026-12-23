@@ -30,6 +30,10 @@ class AsyncRunner:
         future.add_done_callback(_log_error)
         return future
 
+    def in_thread(self, fn: Callable) -> Future:
+        """For work that would block everything else."""
+        return self.submit(asyncio.to_thread(fn))
+
     def call(self, fn: Callable, *args: object) -> None:
         self.loop.call_soon_threadsafe(fn, *args)
 
