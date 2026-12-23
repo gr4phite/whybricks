@@ -18,6 +18,8 @@ MAX_NAMES = 50
 
 # milliseconds, for example from StopWatch.time()
 TIME = "time"
+# a program that waits for a button can print this when it really starts
+START = "start"
 
 _PAIR = (
     r"([^\W\d]\w*(?: \w+)*)\s*[:=]\s*"
@@ -44,6 +46,10 @@ def parse_line(line: str) -> dict[str, float]:
 
 class Telemetry(QObject):
     changed = Signal()
+    cleared = Signal()
+    # the time and values of each line
+    added = Signal(float, object)
+    start_seen = Signal()
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -57,6 +63,7 @@ class Telemetry(QObject):
         self._start: float | None = None
         self._offset = 0.0
         self._has_clock = False
+        self.cleared.emit()
         self.changed.emit()
 
     @property
@@ -67,8 +74,13 @@ class Telemetry(QObject):
         """Takes output as it comes in, at a time in seconds."""
         *lines, self._pending = (self._pending + text).split("\n")
         self._pending = self._pending[-MAX_LINE - 1 :]
-        found = [self._add(values, now) for line in lines if (values := parse_line(line))]
-        if any(found):
+        found = False
+        for line in lines:
+            if values := parse_line(line):
+                found |= self._add(values, now)
+            elif line.strip() == START:
+                self.start_seen.emit()
+        if found:
             self.changed.emit()
 
     def _add(self, values: dict[str, float], now: float) -> bool:
@@ -84,6 +96,7 @@ class Telemetry(QObject):
             numbers.append(value)
         if len(self.rows) > MAX_ROWS:
             self._forget_oldest()
+        self.added.emit(time, values)
         return True
 
     def _get_time(self, clock: float | None, now: float) -> float:
