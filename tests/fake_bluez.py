@@ -12,8 +12,12 @@ import threading
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from dbus_fast import Message, MessageType, Variant
-from dbus_fast.aio import MessageBus
+try:
+    from dbus_fast import Message, MessageType, Variant
+    from dbus_fast.aio import MessageBus
+except ImportError:
+    # only Linux has it, and the tests with this hub skip themselves elsewhere
+    Message = MessageType = Variant = MessageBus = None
 
 from whybricks.hub import flash_ble
 from whybricks.hub import protocol as pb
