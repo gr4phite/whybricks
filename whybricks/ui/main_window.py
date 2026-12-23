@@ -8,6 +8,7 @@ import time
 import traceback
 import zipfile
 from datetime import datetime
+from keyword import iskeyword
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QTimer
@@ -16,7 +17,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QStackedWi
 
 from whybricks import desktop
 from whybricks.camera import CODE_MARK, CODE_NAMES, load_camera, save_camera, write_camera_code
-from whybricks.constants import APP_NAME, URL_BLUETOOTH_HELP
+from whybricks.constants import APP_NAME, RESOURCES, URL_BLUETOOTH_HELP
 from whybricks.creations import (
     Picture,
     find_creations,
@@ -43,6 +44,7 @@ from whybricks.python.modules import (
     validate_file_name,
 )
 from whybricks.python.parameters import set_values
+from whybricks.route import TURN_NAME, Route, find_names, find_routes, write_route, write_turn
 from whybricks.telemetry import Telemetry
 from whybricks.ui.camera_dialog import CameraDialog
 from whybricks.ui.creation_dialogs import CreationDialog, PictureDialog, TuneDialog
@@ -53,6 +55,7 @@ from whybricks.ui.dialogs import (
     LinuxDialog,
     NameDialog,
     NewFileDialog,
+    ProgramsDialog,
     ReplaceAction,
     ReplaceDialog,
     UsbChooser,
@@ -139,7 +142,7 @@ class MainWindow(QWidget):
         toolbar.addStretch()
 
         self.explorer = Explorer(self._storage)
-        self.settings_panel = Settings(desktop.can_install())
+        self.settings_panel = Settings(desktop.can_install(), self._settings)
         self._sidebar = QStackedWidget()
         self._sidebar.setObjectName("sidebar")
         self._sidebar.setFixedWidth(250)
@@ -382,6 +385,7 @@ class MainWindow(QWidget):
         self.settings_panel.install_wanted.connect(self.install_firmware)
         self.settings_panel.restore_wanted.connect(self.restore_firmware)
         self.settings_panel.about_wanted.connect(lambda: AboutDialog(self).popup())
+        self.settings_panel.programs_wanted.connect(self.choose_program)
         self.settings_panel.desktop_wanted.connect(self._install_desktop)
 
         self.parameters_panel.send_wanted.connect(self.session.send_input)
@@ -404,7 +408,19 @@ class MainWindow(QWidget):
         self.editor_panel.no_definition.connect(
             lambda name: self.show_text(tr("editor.noDefinition", name=name), key="definition")
         )
+        self.editor_panel.cannot_rename.connect(
+            lambda name: self.show_text(tr("editor.cannotRename", name=name), key="definition")
+        )
         self.editor_panel.editor.check_wanted.connect(self.check_syntax)
+        insight = self.editor_panel.insight
+        insight.changed.connect(
+            lambda: self.status_bar.set_problems(
+                sum(p.kind != "unused" for p in self.editor_panel.editor.problems)
+            )
+        )
+        self.status_bar.problems_wanted.connect(insight.next_problem)
+        self.settings_panel.editor_changed.connect(insight.set_options)
+        insight.set_options(self.settings_panel.check.isChecked(), self.settings_panel.hints.isChecked())
         for source in (self.editor_panel.editor, self.settings_panel):
             source.picture_wanted.connect(lambda: self.make_creation(PictureDialog))
             source.tune_wanted.connect(lambda: self.make_creation(TuneDialog))
@@ -420,6 +436,8 @@ class MainWindow(QWidget):
         self.field.stop_wanted.connect(self.session.stop_program)
         for source in (self.field, self.settings_panel):
             source.camera_wanted.connect(self.map_camera)
+        self.field.routes_wanted.connect(self._find_routes)
+        self.field.route_wanted.connect(self.put_route)
         self.field.failed.connect(self.show_failure)
         self.field.rules_wanted.connect(self._show_rules)
         self.graph.save_wanted.connect(self.save_telemetry)
@@ -715,7 +733,7 @@ class MainWindow(QWidget):
             self.editor_panel.editor.goto_line(line)
 
     def check_syntax(self) -> None:
-        if not self.editor_panel.active:
+        if not self.editor_panel.active or self.editor_panel.insight.next_problem():
             return
         try:
             compile_mpy(self.editor_panel.active, self.editor_panel.text)
@@ -772,8 +790,78 @@ class MainWindow(QWidget):
         text, line = put_in_program(source, new, creation)
         self.editor_panel.replace_text(name, text)
         self.editor_panel.editor.goto_line(line)
-        toast = Toast(self.toaster, "primary", "picture" if is_picture else "music")
-        toast.add_text(tr("creation.added", name=new, fileName=name, code=f"<br><code>{call}</code>"))
+        self._show_added(new, name, call, "picture" if is_picture else "music")
+
+    def choose_program(self) -> None:
+        """Runs one of the programs to test a robot, or copies it to the project."""
+        result = ProgramsDialog(self, self.session).exec()
+        if not result:
+            return
+        name, should_run = result
+        code = (RESOURCES / "programs" / f"{name}.py").read_text("utf-8")
+        if should_run:
+            self._is_test = self.session.can_run
+            self.session.run_program(f"{name}.py", code, {})
+            # it shows its results there, and takes keys
+            self._focus_terminal()
+            return
+        file, number = f"{name}_test.py", 2
+        while self._storage.exists(file):
+            file = f"{name}_test_{number}.py"
+            number += 1
+        try:
+            self._storage.write(file, code)
+        except OSError as e:
+            self.show_failure("notifications.explorer.failedToCreate", e)
+            return
+        self.editor_panel.open(file)
+
+    def _find_routes(self) -> None:
+        field = self.field.map
+        try:
+            routes = find_routes(self.editor_panel.text, field.frame, field.start_heading)
+        except (SyntaxError, ValueError):
+            routes = {}
+        self.field.route_panel.set_routes(routes)
+
+    def put_route(self, name: str, route: Route) -> None:
+        """Writes the route as a function in the open program."""
+        field = self.field.map
+        file, source = self.editor_panel.active, self.editor_panel.text
+        try:
+            names = find_names(source)
+            routes = find_routes(source, field.frame, field.start_heading)
+            used = used_names(source)
+        except (SyntaxError, ValueError):
+            self.show_text(tr("creation.failed"), "danger", "creation")
+            return
+        code = write_route(name, route, field.frame, field.start_heading, names)
+        if (
+            iskeyword(name)
+            or name in (TURN_NAME, names.robot, names.hub)
+            or name in used
+            and name not in routes
+        ):
+            self.show_text(tr("creation.usedName", name=name), "danger", "creation")
+            return
+        needs_turn = route.is_compass and TURN_NAME not in used
+        if not file:
+            QApplication.clipboard().setText(
+                f"{write_turn(names)}\n\n\n{code}\n" if needs_turn else f"{code}\n"
+            )
+            self.show_text(tr("creation.copied"), key="creation")
+            return
+        text, _ = put_code(source, (name,), code if name in routes else f"{code}\n")
+        if needs_turn:
+            text, _ = put_code(text, (TURN_NAME,), f"{write_turn(names)}\n")
+        self.editor_panel.replace_text(file, text)
+        self.editor_panel.editor.goto_line(text[: text.index(f"def {name}(")].count("\n") + 1)
+        self._find_routes()
+        self._show_added(name, file, f"{name}()", "route")
+
+    def _show_added(self, name: str, file: str, call: str, icon_name: str) -> None:
+        toast = Toast(self.toaster, "primary", icon_name)
+        toast.add_text(tr("creation.added", name=name, fileName=file, code=f"<br><code>{call}</code>"))
         copy = lambda: QApplication.clipboard().setText(call)  # noqa: E731
         toast.add_buttons(("duplicate", tr("creation.copyCall"), copy, True))
         self.toaster.show_toast(toast, "creation", 15000)

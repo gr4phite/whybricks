@@ -314,6 +314,7 @@ def style_sheet(c: Colors) -> str:
         background: {c.card_header}; color: {c.muted}; border: none; border-bottom: 1px solid {c.divider}; padding: 5px 6px;
     }}
     QListWidget::item {{ min-height: 28px; padding-left: 6px; }}
+    QTreeWidget::item {{ min-height: 26px; }}
     QListWidget::item:hover {{ background: {c.hover}; }}
     QListWidget::item:selected {{ background: {c.active}; color: {c.on_active}; }}
     QTextBrowser[role="plain"] {{ background: transparent; border: none; }}

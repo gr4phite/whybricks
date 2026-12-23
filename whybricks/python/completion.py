@@ -14,6 +14,10 @@ from whybricks.constants import VENDOR
 logger = logging.getLogger(__name__)
 
 
+# with the ones that somebody waits for first
+KINDS = ("complete", "signature", "definition", "usages", "describe", "check", "hints")
+
+
 class CompletionStatus(Enum):
     UNKNOWN = auto()
     LOADING = auto()
@@ -57,15 +61,21 @@ class CompletionEngine(QObject):
         self._process.waitForFinished(1000)
 
     def request(
-        self, kind: str, code: str, line: int, column: int, callback: Callable[[object], None]
+        self,
+        kind: str,
+        code: str,
+        line: int,
+        column: int,
+        callback: Callable[[object], None],
+        **values: object,
     ) -> None:
-        """Asks for "complete", "signature" or "definition". Line and column start at 1.
+        """Asks for one of the KINDS. Line and column start at 1.
 
         The callback is not called if another request replaces this one.
         """
         self._count += 1
         request = {"id": self._count, "kind": kind, "code": code, "line": line, "column": column}
-        request["folders"] = self.folders
+        request |= {"folders": self.folders, **values}
         self._waiting[kind] = (request, callback)
         self._send_next()
 
@@ -77,7 +87,7 @@ class CompletionEngine(QObject):
     def _send_next(self) -> None:
         if self.status != CompletionStatus.READY or self._busy or not self._waiting:
             return
-        kind = next(iter(self._waiting))
+        kind = min(self._waiting, key=KINDS.index)
         request, callback = self._waiting.pop(kind)
         self._busy = (request["id"], kind, callback)
         self._process.write(json.dumps(request).encode() + b"\n")

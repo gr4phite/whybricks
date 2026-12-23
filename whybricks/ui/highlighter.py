@@ -1,8 +1,9 @@
 """Syntax highlighting for Python, with the colors that Pybricks Code uses."""
 
 import re
+from bisect import bisect_left
 
-from PySide6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat, QTextDocument
+from PySide6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QTextDocument
 
 from whybricks.ui.theme import theme
 
@@ -94,6 +95,8 @@ QUOTES = ("'''", '"""')
 class PythonHighlighter(QSyntaxHighlighter):
     def __init__(self, document: QTextDocument):
         super().__init__(document)
+        # places where something is painted between the letters, in order, with the space that it needs
+        self.gaps: list[tuple[QTextCursor, float]] = []
         self.update_colors()
 
     def update_colors(self) -> None:
@@ -121,6 +124,21 @@ class PythonHighlighter(QSyntaxHighlighter):
                 return
         quote_state, depth = self._code(text, position, len(text), depth)
         self.setCurrentBlockState(quote_state + depth * 8)
+        if self.gaps:
+            self._make_gaps(self.currentBlock().position(), len(text))
+
+    def _make_gaps(self, start: int, length: int) -> None:
+        """Editors can't have other things in a line, but the letter before it can be wider."""
+        index = bisect_left(self.gaps, start, key=lambda gap: gap[0].position())
+        for cursor, space in self.gaps[index:]:
+            column = cursor.position() - start
+            if column > length:
+                break
+            if column:
+                wide = QTextCharFormat(self.format(column - 1))
+                wide.setFontLetterSpacingType(QFont.SpacingType.AbsoluteSpacing)
+                wide.setFontLetterSpacing(space)
+                self.setFormat(column - 1, 1, wide)
 
     def _code(self, text: str, position: int, end: int, depth: int) -> tuple[int, int]:
         while position < end and (match := TOKEN.search(text, position, end)):

@@ -153,6 +153,45 @@ class TextDialog(Dialog):
             self.accept(text)
 
 
+PROGRAMS = ("ports", "motor", "wheels", "color", "radio", "hub")
+
+
+class ProgramsDialog(Dialog):
+    """Programs to test a robot with. Returns the name of one, and if it should run or be copied."""
+
+    def __init__(self, window: QWidget, session: HubSession):
+        super().__init__(window, tr("programs.title"), "build", 520)
+        self._session = session
+        self._list = QListWidget()
+        self._list.setAccessibleName(tr("programs.title"))
+        self._list.setWordWrap(True)
+        self._list.setFixedHeight(32 * len(PROGRAMS) + 4)
+        for name in PROGRAMS:
+            QListWidgetItem(tr(f"programs.{name}"), self._list).setData(Qt.ItemDataRole.UserRole, name)
+        self._list.currentRowChanged.connect(self._update)
+        self._list.itemDoubleClicked.connect(lambda _: self._run.isEnabled() and self._finish(True))
+        self.body.addWidget(self._list)
+        self._help = label("", "help")
+        self._help.setMinimumHeight(48)
+        self._help.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.body.addWidget(self._help)
+        self._copy = button(tr("programs.copy"), lambda: self._finish(False))
+        self._run = button(tr("programs.run"), lambda: self._finish(True), "primary")
+        self.add_buttons(self._copy, self._run)
+        session.changed.connect(self._update)
+        self.finished.connect(lambda _: session.changed.disconnect(self._update))
+        self._list.setCurrentRow(0)
+
+    def _update(self) -> None:
+        name = self._list.currentItem().data(Qt.ItemDataRole.UserRole)
+        self._help.setText(tr(f"programs.{name}.help"))
+        self._run.setEnabled(self._session.can_run)
+        self._run.setToolTip(tr("creation.testHelp" if self._session.can_run else "programs.noHub"))
+
+    def _finish(self, should_run: bool) -> None:
+        self.accept((self._list.currentItem().data(Qt.ItemDataRole.UserRole), should_run))
+
+
 class DeleteDialog(Dialog):
     def __init__(self, window: QWidget, name: str):
         super().__init__(window, width=400)

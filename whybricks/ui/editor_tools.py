@@ -1,10 +1,10 @@
 """Things that appear on top of the code editor."""
 
 import re
-from collections.abc import Callable
+from collections import Counter
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QKeyEvent, QPainter, QTextCursor
+from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetricsF, QKeyEvent, QPainter, QTextCursor
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from whybricks.i18n import tr
 from whybricks.python.completion import CompletionEngine
+from whybricks.python.imports import add_import
 from whybricks.ui.editor import CodeEditor
 from whybricks.ui.highlighter import is_code
 from whybricks.ui.theme import alpha, paint_icon, theme
@@ -40,6 +41,28 @@ TEMPLATES = {
 }
 
 
+# classes that nobody calls
+ENUMS = {"Port", "Direction", "Stop", "Button", "Side", "Axis", "Icon"}
+
+SNIPPETS = {
+    "loop": "while True:\n    |\n    wait(10)",
+    "repeat": "for i in range(|):\n    pass",
+    "function": "def |():\n    pass",
+    "position": 'print("x:", |, "y:", y, "heading:", hub.imu.heading())',
+    "pressed": "while not hub.buttons.pressed():\n    wait(10)|",
+}
+# for something that is already there: robot.distance().print
+POSTFIXES = {
+    "print": "print($)|",
+    "len": "len($)|",
+    "if": "if $:\n    |",
+    "ifnot": "if not $:\n    |",
+    "while": "while $:\n    |",
+    "return": "return $|",
+    "for": "for item in $:\n    |",
+}
+
+
 def make_template(hub: str) -> str:
     hub_class, devices = TEMPLATES[hub]
     module = "ev3devices" if hub == "ev3" else "pupdevices"
@@ -54,14 +77,17 @@ hub = {hub_class}()
 """
 
 
+# kinds of things in lists, with the numbers that code completion uses
+FUNCTION, VARIABLE, CLASS, FILE, CODE = 1, 4, 5, 20, 27
 KIND_ICONS = {
-    1: ("function", "#8764b8"),
-    4: ("variable", "#c2540a"),
-    5: ("cube", "#d67e00"),
+    FUNCTION: ("function", "#8764b8"),
+    VARIABLE: ("variable", "#c2540a"),
+    CLASS: ("cube", "#d67e00"),
     8: ("archive", "#5f6b7c"),
     9: ("build", "#5f6b7c"),
     17: ("key", "#5f6b7c"),
-    27: ("code", "#5f6b7c"),
+    FILE: ("document", "#5f6b7c"),
+    CODE: ("code", "#5f6b7c"),
 }
 
 
@@ -85,7 +111,50 @@ def fuzzy_score(pattern: str, text: str) -> int | None:
     return 2 + gaps
 
 
+def match_score(pattern: str, item: dict) -> float | None:
+    """How well a completion fits. Lower is better, None means that it does not."""
+    label = item["label"]
+    if item.get("best"):
+        # Port.A for "Port", "A" or "po"
+        name, _, value = label.partition(".")
+        scores = [fuzzy_score(pattern, t) for t in (label, value) if t]
+        scores = [s for s in scores if s is not None and s < 3]
+        return min(scores) - 2 if scores else None
+    score = fuzzy_score(pattern, label)
+    if score is None:
+        return None
+    if score > 1:
+        # sw for StopWatch, and da for drive_angle
+        humps = "".join(re.findall(r"[A-Z]|(?:^|_)[a-z]", label)).replace("_", "").lower()
+        if humps.startswith(pattern.lower()):
+            score = 1.5
+        else:
+            score += 2
+    if item.get("module"):
+        score += 0.6
+    if item["kind"] == 27:
+        score += 1
+    return score
+
+
+def matched_letters(pattern: str, label: str) -> set[int]:
+    """Which letters to show in bold."""
+    lower, wanted = label.lower(), pattern.lower()
+    start = lower.find(wanted)
+    if start >= 0:
+        return set(range(start, start + len(wanted)))
+    result, position = set(), -1
+    for char in wanted:
+        position = lower.find(char, position + 1)
+        if position < 0:
+            return set()
+        result.add(position)
+    return result
+
+
 class _CompletionDelegate(QStyledItemDelegate):
+    pattern = ""
+
     def sizeHint(self, option, index) -> QSize:
         return QSize(100, 24 + 2 * theme.zoom)
 
@@ -101,13 +170,30 @@ class _CompletionDelegate(QStyledItemDelegate):
         paint_icon(
             painter, name, QRectF(option.rect.left() + 4, top, 14, 14), c.on_active if selected else color
         )
-        painter.setFont(theme.code_font)
-        painter.setPen(QColor(c.on_active if selected else c.text))
-        area = option.rect.adjusted(23, 0, -4, 0)
-        painter.drawText(area, Qt.AlignmentFlag.AlignVCenter, item["label"])
+        area = option.rect.adjusted(23, 0, -6, 0)
+        vertical = Qt.AlignmentFlag.AlignVCenter
+        if where := item.get("module") or item.get("detail"):
+            painter.setFont(self.parent().font())
+            painter.setPen(QColor(c.on_active if selected else c.muted))
+            used = QFontMetricsF(theme.code_font).horizontalAdvance(item["label"]) + 16
+            where = painter.fontMetrics().elidedText(
+                where, Qt.TextElideMode.ElideRight, int(area.width() - used)
+            )
+            painter.drawText(area, vertical | Qt.AlignmentFlag.AlignRight, where)
+        font = theme.code_font
+        x = area.left()
+        matched = matched_letters(self.pattern, item["label"])
+        for i, char in enumerate(item["label"]):
+            font.setBold(i in matched)
+            painter.setFont(font)
+            painter.setPen(QColor(c.on_active if selected else c.accent if i in matched else c.text))
+            painter.drawText(QRectF(x, area.top(), 100, area.height()), vertical, char)
+            x += painter.fontMetrics().horizontalAdvance(char)
 
 
 class CompletionPopup(QFrame):
+    opened = Signal()
+
     def __init__(self, editor: CodeEditor, engine: CompletionEngine, window: QWidget):
         super().__init__(window)
         self.setObjectName("codePopup")
@@ -123,7 +209,11 @@ class CompletionPopup(QFrame):
         row.setSpacing(0)
         self._list = QListWidget()
         self._list.setStyleSheet("QListWidget { border: none; background: transparent; }")
-        self._list.setItemDelegate(_CompletionDelegate(self._list))
+        self._delegate = _CompletionDelegate(self._list)
+        self._list.setItemDelegate(self._delegate)
+        # what was chosen before is more likely to be chosen again
+        self._chosen: Counter[str] = Counter()
+        self.module = ""
         self._list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._list.currentRowChanged.connect(self._update_details)
@@ -176,11 +266,36 @@ class CompletionPopup(QFrame):
             now = self._editor.textCursor().position()
             if now < self._start or now < position or now - len(self._prefix()) != self._start:
                 return
-            self._items = self._templates() + (result or [])
+            self._items = self._templates() + self._snippets() + (result or [])
             self._filter()
 
         text = document.toPlainText()
-        self._engine.request("complete", text, cursor.blockNumber() + 1, cursor.positionInBlock() + 1, show)
+        self._engine.request(
+            "complete", text, cursor.blockNumber() + 1, cursor.positionInBlock() + 1, show, module=self.module
+        )
+
+    def _snippets(self) -> list[dict]:
+        """Things to type less. The | is where the cursor goes."""
+        cursor = self._editor.textCursor()
+        prefix = self._prefix()
+        before = cursor.block().text()[: cursor.positionInBlock() - len(prefix)]
+        if not prefix:
+            return []
+        if match := re.search(r"[\w.]+(?:\([^()]*\))?(?=\.$)", before):
+            expression = match[0]
+            return [
+                {"label": name, "insertText": text.replace("$", expression), "kind": 27,
+                 "detail": text.replace("$", expression).split("\n")[0].replace("|", ""),
+                 "remove": len(expression) + 1}
+                for name, text in POSTFIXES.items()
+                if name in ("print", "len") or before[: match.start()].strip() == ""
+            ]  # fmt: skip
+        if before.strip():
+            return []
+        return [
+            {"label": name, "insertText": text, "kind": 27, "detail": tr("editor.snippet")}
+            for name, text in SNIPPETS.items()
+        ]
 
     def _templates(self) -> list[dict]:
         cursor = self._editor.textCursor()
@@ -194,11 +309,20 @@ class CompletionPopup(QFrame):
 
     def _filter(self) -> None:
         prefix = self._prefix()
-        scored = [(fuzzy_score(prefix, item["label"]), i, item) for i, item in enumerate(self._items)]
+        scored = []
+        for i, item in enumerate(self._items):
+            score = match_score(prefix, item)
+            if score is not None:
+                score -= min(0.5, 0.1 * self._chosen[item["label"]])
+            scored.append((score, i, item))
+        self._delegate.pattern = prefix
         matches = [
             item for score, _, item in sorted((s for s in scored if s[0] is not None), key=lambda s: s[:2])
         ]
-        if not matches or len(matches) == 1 and matches[0]["label"] == prefix:
+        # there is nothing left to complete, unless it does more than that
+        only = matches[0] if len(matches) == 1 else {}
+        is_done = only.get("label") == prefix and only["kind"] != CODE and not only.get("module")
+        if not matches or is_done:
             self.close_popup()
             return
         self._list.clear()
@@ -209,6 +333,7 @@ class CompletionPopup(QFrame):
             self._list.addItem(entry)
         self._list.setCurrentRow(0)
         self._place()
+        self.opened.emit()
         self.show()
         self.raise_()
 
@@ -258,14 +383,49 @@ class CompletionPopup(QFrame):
 
     def _accept(self) -> None:
         item = self._list.currentItem().data(Qt.ItemDataRole.UserRole)
-        length = len(self._prefix())
+        length = len(self._prefix()) + item.get("remove", 0)
+        self._chosen[item["label"]] += 1
         self.close_popup()
+        cursor = self._editor.textCursor()
+        line = cursor.block().text()
+        indent = line[: len(line) - len(line.lstrip())]
+        text = item["insertText"]
+        if item["kind"] == 27:
+            text = text.replace("\n", f"\n{indent}")
+        is_call = item["kind"] in (1, 5) and self._wants_brackets(line, cursor.positionInBlock())
+        if is_call:
+            text += "(|)"
+        before, _, after = text.partition("|") if is_call or item["kind"] == 27 else (text, "", "")
 
         def insert(cursor: QTextCursor) -> None:
             cursor.movePosition(QTextCursor.MoveOperation.Left, QTextCursor.MoveMode.KeepAnchor, length)
-            cursor.insertText(item["insertText"])
+            cursor.insertText(before + after)
+            cursor.movePosition(QTextCursor.MoveOperation.Left, n=len(after))
 
+        cursor.beginEditBlock()
         self._editor.edit(insert)
+        if module := item.get("module"):
+            name = item["label"].partition(".")[0]
+            if edit := add_import(self._editor.toPlainText(), module, name):
+                start, end, new = edit
+                place = QTextCursor(self._editor.document())
+                place.setPosition(start)
+                place.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+                place.insertText(new)
+        cursor.endEditBlock()
+        self._editor.ensureCursorVisible()
+        if is_call:
+            self._editor.signature_wanted.emit()
+
+    def _wants_brackets(self, line: str, column: int) -> bool:
+        """Not for imports and decorators, or if there are some already."""
+        if re.match(r"\s*(from|import|@|class\b|except\b)", line) or line[column : column + 1] == "(":
+            return False
+        # classes with fixed values, such as Port
+        name = re.search(r"\w*$", line[:column])[0]
+        current = self._list.currentItem()
+        label = current.data(Qt.ItemDataRole.UserRole)["label"] if current else name
+        return label not in ENUMS
 
     def close_popup(self) -> None:
         self._engine.cancel("complete")
@@ -598,7 +758,7 @@ class QuickInput(QFrame):
         super().__init__(parent)
         self.setObjectName("codePopup")
         self._editor = editor
-        self._commands: list[tuple[str, str, Callable[[], None]]] = []
+        self._commands: list[tuple] = []
         shadow(self, 16, 4)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
@@ -609,13 +769,16 @@ class QuickInput(QFrame):
         self._list = QListWidget()
         self._list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._list.itemClicked.connect(lambda _: self._accept())
+        self._delegate = _CompletionDelegate(self._list)
+        self._list.setItemDelegate(self._delegate)
         layout.addWidget(self._list)
         self.setFixedWidth(500)
         self.hide()
 
-    def open_palette(self, commands: list[tuple[str, str, Callable[[], None]]]) -> None:
+    def open_palette(self, commands: list[tuple], placeholder: str = "") -> None:
+        """Shows things to choose from: their name, something about them, what to do and the kind."""
         self._commands = commands
-        self._open(tr("editor.palette"))
+        self._open(placeholder or tr("editor.palette"))
 
     def open_goto(self) -> None:
         self._commands = []
@@ -642,10 +805,14 @@ class QuickInput(QFrame):
                 self._input.setFocus()
             return
         self._list.clear()
-        scored = ((fuzzy_score(text, name), name, keys, run) for name, keys, run in self._commands)
-        for _, name, keys, run in sorted((s for s in scored if s[0] is not None), key=lambda s: s[0]):
-            item = QListWidgetItem(f"{name}    ({keys})")
-            item.setData(Qt.ItemDataRole.UserRole, run)
+        self._delegate.pattern = text.replace(" ", "")
+        scored = ((fuzzy_score(self._delegate.pattern, c[0]), *c) for c in self._commands)
+        found = sorted((s for s in scored if s[0] is not None), key=lambda s: s[0])
+        for _, name, details, run, *kind in found[:200]:
+            item = QListWidgetItem()
+            entry = {"label": name, "detail": details, "kind": kind[0] if kind else CODE, "run": run}
+            item.setData(Qt.ItemDataRole.UserRole, entry)
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{name} {details}")
             self._list.addItem(item)
         self._list.setCurrentRow(0)
 
@@ -653,7 +820,7 @@ class QuickInput(QFrame):
         item = self._list.currentItem()
         self._close()
         if self._commands and item:
-            item.data(Qt.ItemDataRole.UserRole)()
+            item.data(Qt.ItemDataRole.UserRole)["run"]()
 
     def _close(self) -> None:
         self.hide()

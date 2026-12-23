@@ -2,6 +2,9 @@
 
 import json
 import logging
+import re
+from collections.abc import Callable
+from keyword import iskeyword
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QRectF, QSettings, QSize, Qt, QTimer, Signal
@@ -20,8 +23,10 @@ from whybricks.files import FileStorage
 from whybricks.i18n import tr
 from whybricks.python.completion import CompletionEngine
 from whybricks.python.docs import find_docs
+from whybricks.ui.dialogs import TextDialog
 from whybricks.ui.editor import CodeEditor, commands, make_document
-from whybricks.ui.editor_tools import CompletionPopup, FindBar, QuickInput, SignaturePopup
+from whybricks.ui.editor_tools import CODE, FILE, CompletionPopup, FindBar, QuickInput, SignaturePopup
+from whybricks.ui.insight import Insight, outline
 from whybricks.ui.panels import Welcome
 from whybricks.ui.theme import theme
 from whybricks.ui.widgets import IconButton, clear_layout
@@ -157,6 +162,7 @@ class EditorPanel(QWidget):
     docs_wanted = Signal(str)
     # there is nowhere to go for this name
     no_definition = Signal(str)
+    cannot_rename = Signal(str)
 
     def __init__(self, storage: FileStorage, engine: CompletionEngine, settings: QSettings, window: QWidget):
         super().__init__()
@@ -190,6 +196,15 @@ class EditorPanel(QWidget):
         self.editor.find_wanted.connect(self.find_bar.open_bar)
         self.editor.definition_wanted.connect(self.find_definition)
         self.editor.goto_wanted.connect(self.quick_input.open_goto)
+        # they would cover each other
+        self._completion.opened.connect(self._signature.close_popup)
+        self.insight = Insight(self.editor, engine, window)
+        self.insight.is_busy = lambda: self._completion.isVisible() or self._signature.isVisible()
+        self.editor.rename_wanted.connect(self.rename)
+        self.editor.usages_wanted.connect(self.find_usages)
+        self.editor.outline_wanted.connect(self.show_outline)
+        self.editor.recent_wanted.connect(self.show_recent)
+        self.editor.search_wanted.connect(self.search_everywhere)
         self.editor.palette_wanted.connect(lambda: self.quick_input.open_palette(commands(self.editor)))
         self.editor.installEventFilter(self)
 
@@ -260,6 +275,7 @@ class EditorPanel(QWidget):
             self.editor.blockSignals(False)
             self.editor.verticalScrollBar().setValue(file.scroll)
         self._update()
+        self.insight.refresh()
         if name:
             # it can only get the focus after it is visible
             self.editor.setFocus()
@@ -277,6 +293,8 @@ class EditorPanel(QWidget):
         self.tabs.update_tabs(list(self._files), self.active)
         self._settings.setValue(self._open_files_key, json.dumps(self._history))
         self._stack.setAccessibleName(self.active or tr("editor.welcome"))
+        module = Path(self.active).with_suffix("").as_posix().replace("/", ".") if self.active else ""
+        self.insight.module = self._completion.module = module
         self.active_changed.emit(self.active)
 
     def close_file(self, name: str, save: bool = True) -> None:
@@ -374,6 +392,118 @@ class EditorPanel(QWidget):
             self.docs_wanted.emit(page)
             return True
         return False
+
+    # finding things
+
+    def _ask_usages(self, done: Callable[[str, dict], None]) -> None:
+        self.save()
+        cursor = self.editor.textCursor()
+        document = cursor.document()
+        cursor.select(QTextCursor.SelectionType.WordUnderCursor)
+        name = cursor.selectedText()
+        if not name.isidentifier() or not self.active:
+            return
+        column = cursor.selectionStart() - cursor.block().position() + 1
+
+        def show(result: object) -> None:
+            if self.editor.document() is not document:
+                return
+            if result and result["places"]:
+                done(name, result)
+            else:
+                self.no_definition.emit(name)
+
+        self._engine.request(
+            "usages", document.toPlainText(), cursor.blockNumber() + 1, column, show,
+            folder=str(self._storage.folder), path=self.active,
+        )  # fmt: skip
+
+    def find_usages(self) -> None:
+        def show(name: str, result: dict) -> None:
+            texts = {file: text.split("\n") for file, text in self.contents().items()}
+            entries = []
+            for file, line, column, _ in result["places"]:
+                lines = texts.get(file, [])
+                code = lines[line - 1].strip() if line <= len(lines) else ""
+                go = lambda f=file, n=line, c=column: self.goto(f, n, c)  # noqa: E731
+                entries.append((f"{file}:{line}", code, go, CODE))
+            self.quick_input.open_palette(entries, tr("editor.usagesOf", name=name, count=len(entries)))
+
+        self._ask_usages(show)
+
+    def goto(self, name: str, line: int, column: int = 0) -> None:
+        if self.open(name):
+            self.editor.goto_line(line, select=False, column=column)
+
+    def rename(self) -> None:
+        def ask(name: str, result: dict) -> None:
+            if not result["can_rename"]:
+                self.cannot_rename.emit(name)
+                return
+            places = result["places"]
+            contents = self.contents()
+            names = set(re.findall(r"\w+", " ".join(contents.get(f, "") for f in {p[0] for p in places})))
+
+            def check(new: str) -> str:
+                if not new.isidentifier() or iskeyword(new):
+                    return tr("creation.badName")
+                # it could already be something else
+                return tr("creation.usedName", name=new) if new in names else ""
+
+            files = len({p[0] for p in places})
+            help_text = tr("editor.renameHelp", count=len(places), files=files)
+            title = tr("editor.renameTitle", name=name)
+            dialog = TextDialog(
+                self.window(), title, tr("creation.name"), tr("editor.renameAction"), check, help_text
+            )
+            if new := dialog.exec():
+                self._replace_places(places, new)
+
+        self._ask_usages(ask)
+
+    def _replace_places(self, places: list[list], new: str) -> None:
+        by_file: dict[str, list[list]] = {}
+        for place in places:
+            by_file.setdefault(place[0], []).append(place)
+        for file, found in by_file.items():
+            text = self.contents()[file]
+            lines = text.split("\n")
+            for _, line, column, length in sorted(found, reverse=True):
+                old = lines[line - 1]
+                lines[line - 1] = old[:column] + new + old[column + length :]
+            if self.is_open(file):
+                # one step to undo, without losing the place in the file
+                cursor = QTextCursor(self._files[file].document)
+                cursor.beginEditBlock()
+                for _, line, column, length in sorted(found, reverse=True):
+                    block = cursor.document().findBlockByNumber(line - 1)
+                    cursor.setPosition(block.position() + column)
+                    cursor.setPosition(block.position() + column + length, QTextCursor.MoveMode.KeepAnchor)
+                    cursor.insertText(new)
+                cursor.endEditBlock()
+                self._save_timer.start()
+            else:
+                self._storage.write(file, "\n".join(lines))
+
+    def show_outline(self) -> None:
+        entries = [
+            (name, f"{line}", lambda line=line: self.editor.goto_line(line, select=False), kind)
+            for name, line, kind in outline(self.text)
+        ]
+        self.quick_input.open_palette(entries, tr("editor.outlineHelp"))
+
+    def show_recent(self) -> None:
+        names = [n for n in reversed(self._history) if n != self.active]
+        entries = [(name, "", lambda name=name: self.open(name), FILE) for name in names]
+        self.quick_input.open_palette(entries, tr("editor.recentHelp"))
+
+    def search_everywhere(self) -> None:
+        """Files, what is in them, and everything that the editor can do."""
+        entries = [(name, "", lambda name=name: self.open(name), FILE) for name in self._storage.names()]
+        for file, text in self.contents().items():
+            for name, line, kind in outline(text):
+                entries.append((name, f"{file}:{line}", lambda f=file, n=line: self.goto(f, n), kind))
+        self.quick_input.open_palette(entries + commands(self.editor), tr("editor.searchHelp"))
 
     # contents
 

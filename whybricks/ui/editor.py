@@ -4,12 +4,15 @@ Keyboard shortcuts are the same as in the web app, which uses Monaco.
 """
 
 import re
+import time
+from bisect import bisect_left
 from collections.abc import Callable
 from keyword import iskeyword
 
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
+    QFont,
     QFontMetricsF,
     QKeyEvent,
     QMouseEvent,
@@ -17,6 +20,7 @@ from PySide6.QtGui import (
     QPalette,
     QPen,
     QTextBlock,
+    QTextCharFormat,
     QTextCursor,
     QTextDocument,
 )
@@ -31,9 +35,11 @@ from PySide6.QtWidgets import (
 
 from whybricks.i18n import tr
 from whybricks.ui.highlighter import PythonHighlighter, code_colors, is_code
-from whybricks.ui.theme import icon, paint_icon, theme
+from whybricks.ui.theme import RED, YELLOW, icon, paint_icon, theme
 
 INDENT = "    "
+# seconds between two presses of the shift key
+DOUBLE_PRESS = 0.35
 PAIRS = {"(": ")", "[": "]", "{": "}", '"': '"', "'": "'"}
 CLOSERS = set(PAIRS.values())
 OPENS_BLOCK = re.compile(
@@ -106,6 +112,15 @@ class CodeEditor(QPlainTextEdit):
     goto_wanted = Signal()
     definition_wanted = Signal()
     escape_pressed = Signal()
+    document_changed = Signal()
+    fix_wanted = Signal()
+    docs_popup_wanted = Signal()
+    rename_wanted = Signal()
+    usages_wanted = Signal()
+    outline_wanted = Signal()
+    recent_wanted = Signal()
+    # everything can be found with this
+    search_wanted = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -122,6 +137,12 @@ class CodeEditor(QPlainTextEdit):
         # additional cursors, the main one is textCursor()
         self._cursors: list[QTextCursor] = []
         self._find_matches: list[QTextCursor] = []
+        # what is wrong in the program, from the analysis
+        self.problems: list = []
+        # names of parameters, painted in front of their values
+        self._hints: list[tuple[QTextCursor, str, float]] = []
+        self._last_shift = 0.0
+        self._is_only_shift = False
         # what would open with a click, while Ctrl is down
         self._link: QTextCursor | None = None
         # handles keys before the editor, for example the completion list
@@ -136,7 +157,14 @@ class CodeEditor(QPlainTextEdit):
 
     # documents
 
+    @property
+    def has_document(self) -> bool:
+        return self.document() is not self._empty_document
+
     def open_document(self, document: QTextDocument | None) -> None:
+        # the gaps for them are in the old document
+        self.set_hints([])
+        self.problems = []
         self._cursors.clear()
         self._find_matches.clear()
         self._link = None
@@ -144,6 +172,7 @@ class CodeEditor(QPlainTextEdit):
         self._apply_font()
         self._update_margins()
         self._highlight()
+        self.document_changed.emit()
 
     def update_theme(self) -> None:
         colors = code_colors()
@@ -242,6 +271,10 @@ class CodeEditor(QPlainTextEdit):
     # keyboard
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        # not if it was used to type something in capitals
+        self._is_only_shift = event.key() == Qt.Key.Key_Shift
+        if not self._is_only_shift:
+            self._last_shift = 0.0
         if self.isReadOnly() or self.document() is self._empty_document:
             return
         if self.key_filter(event):
@@ -311,6 +344,15 @@ class CodeEditor(QPlainTextEdit):
             (Key.Key_Space, Ctrl): lambda: self.completion_wanted.emit(True),
             (Key.Key_Space, Ctrl | Shift): self.signature_wanted.emit,
             (Key.Key_Escape, NoMod): self._escape,
+        }
+        actions |= {
+            (Key.Key_Return, Alt): self.fix_wanted.emit,
+            (Key.Key_Q, Ctrl): self.docs_popup_wanted.emit,
+            (Key.Key_F6, Shift): self.rename_wanted.emit,
+            (Key.Key_F7, Alt): self.usages_wanted.emit,
+            (Key.Key_F12, Ctrl): self.outline_wanted.emit,
+            (Key.Key_E, Ctrl): self.recent_wanted.emit,
+            (Key.Key_P, Ctrl): self.search_wanted.emit,
         }
         action = actions.get((key, mods))
         if action:
@@ -646,6 +688,12 @@ class CodeEditor(QPlainTextEdit):
         self.centerCursor()
         self.setFocus()
 
+    def goto_position(self, cursor: QTextCursor) -> None:
+        self._unfold_to(cursor.block())
+        self.setTextCursor(cursor)
+        self.ensureCursorVisible()
+        self.setFocus()
+
     # mouse
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
@@ -662,7 +710,7 @@ class CodeEditor(QPlainTextEdit):
             if block := self._folded_marker_at(event.position().toPoint()):
                 self.toggle_fold(block)
                 return
-            if event.modifiers() == Ctrl and (link := self._word_at(event.position().toPoint())):
+            if event.modifiers() == Ctrl and (link := self.word_at(event.position().toPoint())):
                 self._set_link(None)
                 cursor = self.textCursor()
                 cursor.setPosition(link.selectionStart())
@@ -674,14 +722,21 @@ class CodeEditor(QPlainTextEdit):
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         super().mouseMoveEvent(event)
         wanted = event.modifiers() == Ctrl and not event.buttons()
-        self._set_link(self._word_at(event.position().toPoint()) if wanted else None)
+        self._set_link(self.word_at(event.position().toPoint()) if wanted else None)
 
     def keyReleaseEvent(self, event: QKeyEvent) -> None:
         super().keyReleaseEvent(event)
+        if event.key() == Qt.Key.Key_Shift and self._is_only_shift:
+            now = time.monotonic()
+            if now - self._last_shift < DOUBLE_PRESS:
+                self._last_shift = 0.0
+                self.search_wanted.emit()
+            else:
+                self._last_shift = now
         if event.key() == Qt.Key.Key_Control:
             self._set_link(None)
 
-    def _word_at(self, point: QPoint) -> QTextCursor | None:
+    def word_at(self, point: QPoint) -> QTextCursor | None:
         """The name under the mouse, if there is one."""
         cursor = self.cursorForPosition(point)
         cursor.select(QTextCursor.SelectionType.WordUnderCursor)
@@ -732,6 +787,11 @@ class CodeEditor(QPlainTextEdit):
         add(tr("editor.selectAll"), "blank", "Ctrl-A", True, self.selectAll)
         menu.addSeparator()
         add(tr("editor.definition"), "code", "F12", True, self.definition_wanted.emit)
+        add(tr("editor.docs"), "help", "Ctrl-Q", True, self.docs_popup_wanted.emit)
+        add(tr("editor.usages"), "search", "Alt-F7", True, self.usages_wanted.emit)
+        add(tr("editor.rename"), "edit", "Shift-F6", True, self.rename_wanted.emit)
+        add(tr("editor.fix"), "lightbulb", "Alt-Enter", bool(self.problems), self.fix_wanted.emit)
+        menu.addSeparator()
         add(tr("editor.picture"), "picture", "", True, self.picture_wanted.emit)
         add(tr("editor.tune"), "music", "", True, self.tune_wanted.emit)
         menu.addSeparator()
@@ -904,6 +964,9 @@ class CodeEditor(QPlainTextEdit):
 
         painter = QPainter(self.viewport())
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self._hints:
+            self._paint_hints(painter, colors)
+            painter.setFont(self.font())
         for block, _ in self.visible_blocks():
             if self.is_folded(block):
                 rect = self._marker_rect(block)
@@ -934,7 +997,64 @@ class CodeEditor(QPlainTextEdit):
                 x = int(left + column * space) + 1
                 painter.drawLine(x, int(area.top()), x, int(area.bottom()))
 
+    # names of parameters
+
+    def _hint_font(self) -> QFont:
+        font = QFont(theme.code_font)
+        font.setPixelSize(max(9, round(font.pixelSize() * 0.78)))
+        return font
+
+    def set_hints(self, hints: list[tuple[int, int, str]]) -> None:
+        """Takes the line, the column and the name of each one, in any order."""
+        metrics = QFontMetricsF(self._hint_font())
+        document = self.document()
+        new = []
+        for line, column, name in sorted(hints):
+            block = document.findBlockByNumber(line - 1)
+            if not block.isValid() or not 0 < column < block.length():
+                continue
+            cursor = QTextCursor(block)
+            cursor.setPosition(block.position() + column)
+            # typing in front of the value belongs to the value
+            cursor.setKeepPositionOnInsert(True)
+            text = f"{name}:"
+            new.append((cursor, text, metrics.horizontalAdvance(text) + 12))
+        old = {(c.position(), text) for c, text, _ in self._hints}
+        now = {(c.position(), text) for c, text, _ in new}
+        self._hints = new
+        if old == now or self.document() is self._empty_document:
+            return
+        highlighter = self.document().highlighter
+        highlighter.gaps = [(c, space) for c, _, space in new]
+        # only the lines that are different
+        for number in {document.findBlock(position).blockNumber() for position, _ in old ^ now}:
+            highlighter.rehighlightBlock(document.findBlockByNumber(number))
+        self.viewport().update()
+
+    def _paint_hints(self, painter: QPainter, colors: dict) -> None:
+        first = self.firstVisibleBlock().position()
+        height = self.viewport().height()
+        painter.setFont(self._hint_font())
+        for cursor, text, space in self._hints[
+            bisect_left(self._hints, first, key=lambda h: h[0].position()) :
+        ]:
+            if not cursor.block().isVisible():
+                continue
+            rect = QRectF(self.cursorRect(cursor))
+            if rect.top() > height:
+                break
+            box = QRectF(rect.left() - space + 2, rect.top() + 2, space - 4, rect.height() - 4)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(colors["line"]))
+            painter.drawRoundedRect(box, 3, 3)
+            painter.setPen(QColor(theme.colors.muted))
+            painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+
     # highlights
+
+    def set_problems(self, problems: list) -> None:
+        self.problems = problems
+        self._highlight()
 
     def set_find_matches(self, matches: list[QTextCursor]) -> None:
         self._find_matches = matches
@@ -972,6 +1092,15 @@ class CodeEditor(QPlainTextEdit):
             cursor.setPosition(position)
             cursor.movePosition(Move.NextCharacter, Keep)
             add(cursor, colors["match"])
+        for problem in self.problems:
+            selection = QTextEdit.ExtraSelection()
+            selection.cursor = QTextCursor(problem.cursor)
+            if problem.kind == "unused":
+                selection.format.setForeground(QColor(theme.colors.muted))
+            else:
+                selection.format.setUnderlineStyle(QTextCharFormat.UnderlineStyle.WaveUnderline)
+                selection.format.setUnderlineColor(QColor(RED if problem.kind == "error" else YELLOW))
+            selections.append(selection)
         if self._link:
             selection = QTextEdit.ExtraSelection()
             selection.cursor = QTextCursor(self._link)
@@ -1040,6 +1169,12 @@ def commands(editor: CodeEditor) -> list[tuple[str, str, Callable[[], None]]]:
         ("Copy line up", "Shift+Alt+Up", lambda: editor._copy_lines(-1)),
         ("Delete line", "Ctrl+Shift+K", editor._delete_lines),
         (tr("editor.picture"), "", editor.picture_wanted.emit),
+        (tr("editor.docs"), "Ctrl+Q", editor.docs_popup_wanted.emit),
+        (tr("editor.fix"), "Alt+Enter", editor.fix_wanted.emit),
+        (tr("editor.outline"), "Ctrl+F12", editor.outline_wanted.emit),
+        (tr("editor.recent"), "Ctrl+E", editor.recent_wanted.emit),
+        (tr("editor.rename"), "Shift+F6", editor.rename_wanted.emit),
+        (tr("editor.usages"), "Alt+F7", editor.usages_wanted.emit),
         ("Expand line selection", "Ctrl+L", editor._select_line),
         ("Find", "Ctrl+F", lambda: editor.find_wanted.emit(False)),
         ("Fold", "Ctrl+Shift+[", lambda: editor._fold_here(True)),

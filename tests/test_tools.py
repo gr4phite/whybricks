@@ -4,6 +4,7 @@
 
 import asyncio
 
+import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
@@ -13,11 +14,15 @@ from tests.fake_bluez import forever
 from tests.test_app import connect, in_dialog, window  # noqa: F401
 from tests.test_camera import SEEN, see
 from whybricks import rules
+from whybricks.constants import RESOURCES
 from whybricks.creations import find_creations
 from whybricks.hub.session import Runtime
+from whybricks.i18n import tr
+from whybricks.python.modules import compile_mpy
 from whybricks.track import ROBOT, Pose
 from whybricks.ui.camera_dialog import CameraDialog
 from whybricks.ui.creation_dialogs import PictureDialog, TuneDialog
+from whybricks.ui.dialogs import PROGRAMS, ProgramsDialog
 from whybricks.ui.wro_dialogs import (
     MissionScoreDialog,
     RobotDialog,
@@ -334,3 +339,91 @@ def make_pdf() -> bytes:
     painter.drawText(100, 100, "rules")
     painter.end()
     return bytes(buffer.data())
+
+
+def test_route(window):
+    text = (
+        "from pybricks.hubs import PrimeHub\nmy_hub = PrimeHub()\nrobot = DriveBase(1, 2, 3, 4)\ngrab = 1\n"
+    )
+    window._storage.write("main.py", text)
+    window.editor_panel.open("main.py")
+    window._terminal_button.click()
+    window._field_button.click()
+    field, panel = window.field, window.field.route_panel
+    field._route_button.click()
+    assert panel.isVisible() and not panel._put_button.isEnabled()
+
+    def click(x, y, button=Qt.MouseButton.LeftButton):
+        QTest.mouseClick(field.map, button, pos=field.map.to_widget(x, y).toPoint())
+
+    click(670, 220)
+    click(670, 780)
+    assert len(field.map.route.stops) == 2 and field.map.selected == 1
+    # between the others
+    click(670, 220)
+    click(900, 400)
+    assert [round(s.x, -2) for s in field.map.route.stops] == [700, 900, 700]
+    QTest.keyClick(field.map, Qt.Key.Key_Delete)
+    assert len(field.map.route.stops) == 2
+    panel._turn.click()
+    panel._heading.setValue(-90)
+
+    # names that are something else
+    for name in ("grab", "turn_to", "robot", "for"):
+        panel.name.setText(name)
+        panel._put_button.click()
+        assert window.editor_panel.text == text
+    panel.name.setText("2x")
+    assert not panel._put_button.isEnabled()
+    panel.name.setText("first")
+    panel._put_button.click()
+    program = window.editor_panel.text
+    assert "robot.turn((heading - my_hub.imu.heading() + 180) % 360 - 180)" in program
+    assert "def first():" in program and "turn_to(-90)" in program
+
+    # change it
+    panel._clear.click()
+    panel.open_route("first", panel._routes["first"])
+    field.map.set_route(field.map.route, 1)
+    panel._backwards.click()
+    panel._put_button.click()
+    assert window.editor_panel.text.count("def ") == 2 and "straight(-5" in window.editor_panel.text
+
+    # it is still there after a look at something else
+    field._route_button.click()
+    assert field.map.route is None and not panel.isVisible()
+    field._route_button.click()
+    assert len(field.map.route.stops) == 2
+    window.grab()
+
+
+def test_programs(bluez, window):
+    hub = bluez.add_hub()
+
+    def cannot_run(dialog: ProgramsDialog):
+        assert not dialog._run.isEnabled()
+        dialog._list.setCurrentRow(1)
+        dialog._copy.click()
+
+    in_dialog(window, ProgramsDialog, cannot_run)
+    window.choose_program()
+    assert window.editor_panel.active == "motor_test.py"
+    in_dialog(window, ProgramsDialog, cannot_run)
+    window.choose_program()
+    assert window.editor_panel.active == "motor_test_2.py"
+
+    connect(window)
+    window._terminal_button.click()
+    text = window.editor_panel.text
+    in_dialog(window, ProgramsDialog, lambda dialog: dialog._run.click())
+    window.choose_program()
+    wait_until(lambda: list(hub.modules()) == ["ports"])
+    # where it shows its results
+    assert window.terminal.isVisible() and window.editor_panel.text == text
+
+
+@pytest.mark.parametrize("name", PROGRAMS)
+def test_programs_compile(name):
+    text = (RESOURCES / "programs" / f"{name}.py").read_text()
+    assert compile_mpy(f"{name}.py", text)
+    assert tr(f"programs.{name}") and tr(f"programs.{name}.help")

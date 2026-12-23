@@ -13,6 +13,7 @@ from PySide6.QtGui import (
     QAction,
     QActionGroup,
     QColor,
+    QFont,
     QImage,
     QPainter,
     QPainterPath,
@@ -27,10 +28,12 @@ from whybricks.camera import CalibrationError, Camera, Projection, load_camera
 from whybricks.files import FileStorage
 from whybricks.hub.runner import AsyncRunner, UiCaller
 from whybricks.i18n import tr
+from whybricks.route import Route, Stop
 from whybricks.telemetry import Telemetry
 from whybricks.track import ROBOT, Pose, Track
 from whybricks.ui import sounds
-from whybricks.ui.theme import ON_ORANGE, ORANGE, RED, alpha, theme
+from whybricks.ui.route_panel import RoutePanel
+from whybricks.ui.theme import ON_ORANGE, ORANGE, RED, alpha, icon, theme
 from whybricks.ui.widgets import DropButton, IconButton, label
 from whybricks.ui.wro_dialogs import (
     ChecklistDialog,
@@ -143,6 +146,7 @@ class FieldMap(QWidget):
 
     start_changed = Signal()
     hovered = Signal()
+    route_changed = Signal()
 
     def __init__(self, track: Track):
         super().__init__()
@@ -164,8 +168,13 @@ class FieldMap(QWidget):
         self.mouse: QPointF | None = None
         self.measured: tuple[QPointF, QPointF] | None = None
         self._grabbed: QPointF | None = None
+        # places to drive to, or nothing if it is not planned now
+        self.route: Route | None = None
+        self.selected = -1
+        self._dragged_stop = -1
         self._background: QPixmap | None = None
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMinimumSize(200, 110)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         track.changed.connect(self.update)
@@ -245,6 +254,81 @@ class FieldMap(QWidget):
         steps = event.angleDelta().y() / 120
         self.turn(round(-steps * (1 if fine else 15)))
 
+    # route
+
+    def set_route(self, route: Route | None, selected: int = -1) -> None:
+        self.route, self.selected = route, selected
+        self.update()
+        self.route_changed.emit()
+
+    def _stop_at(self, position: QPointF) -> int:
+        """The number of the stop at a place in this widget, or -1."""
+        for i, stop in enumerate(self.route.stops if self.route else ()):
+            if (self.to_widget(stop.x, stop.y) - position).manhattanLength() < 12:
+                return i
+        return -1
+
+    def _press_route(self, event) -> bool:
+        """Adds a stop, or takes one to move it. Returns if there was something to do."""
+        if self.route is None:
+            return False
+        index = self._stop_at(event.position())
+        point = self._from_widget(event.position())
+        if index < 0:
+            if self._is_on_start(point) and self.route.stops:
+                return False
+            # after the selected one, or at the end
+            index = self.selected + 1 if self.selected >= 0 else len(self.route.stops)
+            self.set_route(self.route.insert(index, Stop(round(point.x()), round(point.y()))), index)
+        else:
+            self.set_route(self.route, index)
+        self._dragged_stop = index
+        return True
+
+    def make_stop_menu(self, index: int) -> QMenu:
+        menu = QMenu(self)
+        stop = self.route.stops[index]
+        backwards = menu.addAction(tr("route.backwards"))
+        backwards.setCheckable(True)
+        backwards.setChecked(stop.backwards)
+        backwards.triggered.connect(lambda on: self.set_route(self.route.change(index, backwards=on), index))
+        remove = menu.addAction(icon("trash"), tr("route.removeStop"))
+        remove.triggered.connect(lambda: self.set_route(self.route.remove(index)))
+        return menu
+
+    def keyPressEvent(self, event) -> None:
+        if self.route and self.selected >= 0 and event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            self.set_route(self.route.remove(self.selected), self.selected - 1)
+        else:
+            super().keyPressEvent(event)
+
+    def _paint_route(self, painter: QPainter, font: QFont) -> None:
+        """In pixels, so that the numbers can be read at any size."""
+        places = [self.to_widget(self.start.x, self.start.y)]
+        places += [self.to_widget(s.x, s.y) for s in self.route.stops]
+        painter.setFont(font)
+        for color, width in (("#ffffff", 5), (CAMERA_BLUE, 2.5)):
+            for i, stop in enumerate(self.route.stops):
+                pen = QPen(QColor(color), width)
+                if stop.backwards and color != "#ffffff":
+                    pen.setStyle(Qt.PenStyle.DashLine)
+                painter.setPen(pen)
+                painter.drawLine(places[i], places[i + 1])
+        for i, stop in enumerate(self.route.stops):
+            place = places[i + 1]
+            painter.setPen(QPen(QColor("#1c2127" if i == self.selected else "#ffffff"), 2))
+            painter.setBrush(QColor(CAMERA_BLUE))
+            painter.drawEllipse(place, 9, 9)
+            painter.setPen(QColor("#ffffff"))
+            painter.drawText(
+                QRectF(place.x() - 9, place.y() - 9, 18, 18), Qt.AlignmentFlag.AlignCenter, str(i + 1)
+            )
+            if stop.turn is not None:
+                angle = math.radians(self.frame.heading + stop.turn)
+                end = place + QPointF(math.cos(angle), math.sin(angle)) * 24
+                painter.setPen(QPen(QColor(CAMERA_BLUE), 3))
+                painter.drawLine(place + (end - place) * 0.45, end)
+
     def turn(self, angle: float) -> None:
         self.set_start(Pose(self.start.x, self.start.y, turn_to(self.start.heading + angle)))
 
@@ -256,11 +340,18 @@ class FieldMap(QWidget):
         return menu
 
     def contextMenuEvent(self, event) -> None:
-        if self._is_on_start(self._from_widget(QPointF(event.pos()))):
+        index = self._stop_at(QPointF(event.pos()))
+        if index >= 0:
+            self.set_route(self.route, index)
+            self.make_stop_menu(index).exec(event.globalPos())
+        elif self._is_on_start(self._from_widget(QPointF(event.pos()))):
             self.make_turn_menu().exec(event.globalPos())
 
     def mousePressEvent(self, event) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
+            return
+        self.setFocus()
+        if self._press_route(event):
             return
         point = self._from_widget(event.position())
         self.measured = None
@@ -274,7 +365,10 @@ class FieldMap(QWidget):
         point = self._from_widget(event.position())
         self.mouse = point
         pressed = event.buttons() & Qt.MouseButton.LeftButton
-        if pressed and self._grabbed is not None:
+        if pressed and self._dragged_stop >= 0:
+            index = self._dragged_stop
+            self.set_route(self.route.change(index, x=round(point.x()), y=round(point.y())), index)
+        elif pressed and self._grabbed is not None:
             place = point - self._grabbed
             self.set_start(self._snap(round(place.x()), round(place.y())))
         elif pressed and self.measured:
@@ -294,6 +388,7 @@ class FieldMap(QWidget):
 
     def mouseReleaseEvent(self, event) -> None:
         self._grabbed = None
+        self._dragged_stop = -1
         if self.measured and self.measured[0] == self.measured[1]:
             self.measured = None
         self.hovered.emit()
@@ -366,6 +461,8 @@ class FieldMap(QWidget):
                 painter.drawLine(*self.measured)
         painter.restore()
 
+        if self.route:
+            self._paint_route(painter, self.font())
         for name in paths:
             if name != ROBOT:
                 pose = self.pose_of(name)
@@ -421,6 +518,10 @@ class Field(QWidget):
     failed = Signal(str, Exception)
     rules_wanted = Signal(str)
     camera_wanted = Signal()
+    # the name of a function and what is planned, to put it in the program
+    route_wanted = Signal(str, object)
+    # the program can have routes to go on with
+    routes_wanted = Signal()
 
     def __init__(
         self,
@@ -469,6 +570,11 @@ class Field(QWidget):
         self._time.setObjectName("clock")
         self._state = label("", "muted")
         self._start_button = IconButton("play", "", self._toggle_clock)
+        self._route_button = IconButton("route", tr("route.start"), self._toggle_route)
+        self.route_panel = RoutePanel(self.map, storage, settings)
+        self.route_panel.hide()
+        self.route_panel.put_wanted.connect(self.route_wanted.emit)
+        self.route_panel.close_wanted.connect(self._toggle_route)
         self._draw_button = IconButton("dice", "", self.draw)
         self._info = label("", "muted")
         self._info.setContentsMargins(6, 0, 6, 0)
@@ -488,6 +594,7 @@ class Field(QWidget):
         middle.addWidget(self._time)
         middle.addSpacing(10)
         middle.addWidget(self._state, 1)
+        middle.addWidget(self._route_button)
         middle.addWidget(self._draw_button)
         middle.addWidget(self._start_button)
         layout = QVBoxLayout(self)
@@ -498,6 +605,7 @@ class Field(QWidget):
         layout.addWidget(self._readout)
         layout.addWidget(self._info)
         layout.addWidget(self.map, 1)
+        layout.addWidget(self.route_panel)
         layout.addSpacing(FLOATING_HEIGHT)
         theme.changed.connect(self._update_clock)
 
@@ -564,6 +672,7 @@ class Field(QWidget):
         (self.map.start_heading,) = self._get_numbers(f"heading-{game.value}", (0.0,))
         self.map.balls = None
         self.map.measured = None
+        self.route_panel.forget()
         self.map.set_background(QImage())
         self._order = []
         self._needs_mat = game.has_official_mat or game == Game.OTHER
@@ -748,7 +857,7 @@ class Field(QWidget):
                 + " · ".join(f"{i}. {escape(item)}" for i, item in enumerate(items, 1))
                 for name, items in self._order
             )
-        elif ROBOT in self.track.paths:
+        elif ROBOT in self.track.paths or self.map.route is not None:
             text = ""
         else:
             text = f'{tr("field.empty")}<br><code>print("x:", x, "y:", y, "heading:", heading)</code>'
@@ -772,6 +881,21 @@ class Field(QWidget):
             pose = self.track.paths[ROBOT].at(field.time)
             text = tr("field.robot", x=round(pose.x), y=round(pose.y), heading=round(pose.heading or 0))
         self._readout.setText(text)
+
+    # route
+
+    def _toggle_route(self) -> None:
+        is_on = self.map.route is None
+        self.route_panel.setVisible(is_on)
+        self.map.set_route(self.route_panel.last if is_on else None)
+        name = "route.stop" if is_on else "route.start"
+        self._route_button.setToolTip(tr(name))
+        self._route_button.setAccessibleName(tr(name))
+        self._route_button.color = ORANGE if is_on else None
+        self._route_button.update()
+        if is_on:
+            self.routes_wanted.emit()
+        self._update_info()
 
     # menus
 

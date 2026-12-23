@@ -7,6 +7,7 @@ line. Usage: completion_worker.py <folder with pybricks_jedi>
 import json
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -64,20 +65,31 @@ def main() -> None:
 
     pybricks_jedi.initialize()
     pybricks_jedi.complete("from ", 1, 6)
+
+    from whybricks.python import analysis
+
+    index = analysis.Index(package_folder)
+    hints = analysis.Hints()
     send({"ready": True})
 
+    def on_position(function: Callable[[str, int, int], str]) -> Callable[[dict], object]:
+        return lambda request: json.loads(function(request["code"], request["line"], request["column"]))
+
     functions = {
-        "complete": pybricks_jedi.complete,
-        "signature": pybricks_jedi.get_signatures,
-        "definition": find_definition,
+        "complete": lambda request: analysis.complete(request, index),
+        "signature": on_position(pybricks_jedi.get_signatures),
+        "definition": on_position(find_definition),
+        "check": lambda request: analysis.check(request, index),
+        "hints": hints.find,
+        "describe": analysis.describe,
+        "usages": lambda request: analysis.usages(request | {"sys_path": sys.path}),
     }
     for line in sys.stdin:
         request = json.loads(line)
         try:
             sys.path[:] = own_path + request["folders"]
             pybricks_jedi.update_user_modules(find_modules(request["folders"]))
-            function = functions[request["kind"]]
-            result = json.loads(function(request["code"], request["line"], request["column"]))
+            result = functions[request["kind"]](request)
         except Exception as e:
             print(f"{request['kind']} failed: {e!r}", file=sys.stderr)
             result = None

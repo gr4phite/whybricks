@@ -30,6 +30,7 @@ from whybricks.ui.widgets import (
     MenuButton,
     Popover,
     Spinner,
+    Switch,
     button,
     clear_layout,
     label,
@@ -312,9 +313,13 @@ class Settings(QWidget):
     picture_wanted = Signal()
     tune_wanted = Signal()
     camera_wanted = Signal()
+    programs_wanted = Signal()
+    # if mistakes and names of parameters are shown
+    editor_changed = Signal(bool, bool)
 
-    def __init__(self, can_install_app: bool):
+    def __init__(self, can_install_app: bool, settings: QSettings):
         super().__init__()
+        self._settings = settings
         content = QWidget()
         layout = QVBoxLayout(content)
         layout.setContentsMargins(20, 20, 10, 20)
@@ -337,9 +342,19 @@ class Settings(QWidget):
         layout.addWidget(self.restore_button)
 
         group(tr("settings.tools.title"))
+        layout.addWidget(MenuButton("build", tr("programs.menu"), self.programs_wanted.emit))
         layout.addWidget(MenuButton("picture", tr("editor.picture"), self.picture_wanted.emit))
         layout.addWidget(MenuButton("music", tr("editor.tune"), self.tune_wanted.emit))
         layout.addWidget(MenuButton("camera", tr("camera.menu"), self.camera_wanted.emit))
+
+        group(tr("settings.editor.title"))
+        self.check = Switch(tr("settings.editor.check"))
+        self.hints = Switch(tr("settings.editor.hints"))
+        for name, switch in (("check", self.check), ("hints", self.hints)):
+            switch.setChecked(settings.value(f"editor/{name}", True, bool))
+            switch.toggled.connect(self._change_editor)
+            layout.addSpacing(4)
+            layout.addWidget(switch)
 
         group(tr("settings.languageAndAppearance.title"))
         self._dark = MenuButton("moon", "", lambda: theme.set_dark(not theme.dark))
@@ -372,6 +387,11 @@ class Settings(QWidget):
         outer.addWidget(scrollable(content))
         theme.changed.connect(self._update)
         self._update()
+
+    def _change_editor(self) -> None:
+        self._settings.setValue("editor/check", self.check.isChecked())
+        self._settings.setValue("editor/hints", self.hints.isChecked())
+        self.editor_changed.emit(self.check.isChecked(), self.hints.isChecked())
 
     def hide_desktop_button(self) -> None:
         self._desktop.hide()
@@ -411,6 +431,8 @@ class Battery(QWidget):
 
 
 class StatusBar(QWidget):
+    problems_wanted = Signal()
+
     def __init__(self, session: HubSession, engine: CompletionEngine):
         super().__init__()
         self._session = session
@@ -430,6 +452,10 @@ class StatusBar(QWidget):
         self._spinner.mousePressEvent = lambda _: self._show_completion()
         row.addWidget(self._completion)
         row.addWidget(self._spinner)
+        self._problems = button("", self.problems_wanted.emit, "minimal")
+        self._problems.setToolTip(tr("status-bar.problemsTooltip"))
+        self._problems.hide()
+        row.addWidget(self._problems)
         row.addStretch()
         self._hub = button("", self._show_hub, "minimal")
         self._hub.setToolTip(tr("status-bar.hubInfo.title"))
@@ -456,6 +482,10 @@ class StatusBar(QWidget):
             self._engine.status, "disable"
         )
         self._completion.setPixmap(icon_pixmap(name, ON_ORANGE))
+
+    def set_problems(self, count: int) -> None:
+        self._problems.setText(tr("status-bar.problems", count=count))
+        self._problems.setVisible(bool(count))
 
     def _show_completion(self) -> None:
         name = self._engine.status.name.lower()
