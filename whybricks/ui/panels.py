@@ -96,8 +96,8 @@ class FileItem(QWidget):
         )
         menu.addSeparator()
         add("rename", "edit", self._rename, "F2")
-        add("duplicate", "duplicate", self._duplicate, "Ctrl-D")
-        add("export", "import", self._export, "Ctrl-E")
+        add("duplicate", "duplicate", self._duplicate, "Ctrl+D")
+        add("export", "import", self._export, "Ctrl+E")
         add("delete", "trash", self._delete, "Del")
         menu.exec(event.globalPos())
 
@@ -312,7 +312,6 @@ class Settings(QWidget):
     desktop_wanted = Signal()
     picture_wanted = Signal()
     tune_wanted = Signal()
-    camera_wanted = Signal()
     programs_wanted = Signal()
     # if mistakes and names of parameters are shown
     editor_changed = Signal(bool, bool)
@@ -345,7 +344,6 @@ class Settings(QWidget):
         layout.addWidget(MenuButton("build", tr("programs.menu"), self.programs_wanted.emit))
         layout.addWidget(MenuButton("picture", tr("editor.picture"), self.picture_wanted.emit))
         layout.addWidget(MenuButton("music", tr("editor.tune"), self.tune_wanted.emit))
-        layout.addWidget(MenuButton("camera", tr("camera.menu"), self.camera_wanted.emit))
 
         group(tr("settings.editor.title"))
         self.check = Switch(tr("settings.editor.check"))
@@ -360,7 +358,7 @@ class Settings(QWidget):
         self._dark = MenuButton("moon", "", lambda: theme.set_dark(not theme.dark))
         layout.addWidget(self._dark)
         help_text = tr("settings.appearance.zoom.help")
-        for name, key in (("in", "Ctrl-+"), ("out", "Ctrl--")):
+        for name, key in (("in", "+"), ("out", "−")):
             help_text = help_text.replace(f"{{{name}}}", key)
         layout.addSpacing(4)
         layout.addWidget(label(help_text, "help"))
@@ -510,10 +508,33 @@ class StatusBar(QWidget):
 
 
 class Welcome(QWidget):
-    """The logo that is shown when no file is open. Scroll to spin it."""
+    """What is shown when no file is open. Scroll to spin the logo."""
+
+    create_wanted = Signal()
+    field_wanted = Signal()
+    rules_wanted = Signal()
 
     def __init__(self) -> None:
         super().__init__()
+        self._text = QWidget()
+        column = QVBoxLayout(self._text)
+        column.setSpacing(4)
+        center = Qt.AlignmentFlag.AlignHCenter
+        title = label(tr("app.tagline"), "title")
+        title.setAlignment(center)
+        column.addWidget(title)
+        column.addSpacing(6)
+        for icon_name, key, wanted in (
+            ("plus", "welcome.new", self.create_wanted),
+            ("field", "app.field.show", self.field_wanted),
+            ("manual", "welcome.rules", self.rules_wanted),
+        ):
+            column.addWidget(MenuButton(icon_name, tr(key), wanted.emit), 0, center)
+        layout = QVBoxLayout(self)
+        layout.addStretch()
+        layout.addWidget(self._text)
+        # below, there can be buttons that float
+        layout.addSpacing(56)
         self._angle = 0.0
         self._speed = 0.0
         self._timer = QTimer(self, interval=16)
@@ -540,8 +561,9 @@ class Welcome(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(), QColor(theme.colors.main))
-        size = min(self.width(), self.height()) // 32 * 16
-        painter.translate(self.width() / 2, self.height() / 2)
+        space = self._text.y()
+        size = max(0, min(self.width(), space, 480)) // 32 * 16
+        painter.translate(self.width() / 2, space / 2 + 10)
         painter.rotate(self._angle)
         paint_icon(painter, "logo", QRectF(-size / 2, -size / 2, size, size), theme.colors.logo)
 

@@ -330,3 +330,14 @@ def test_delete_a_run(window):
     dialog.table.setCurrentItem(dialog.table.topLevelItem(0))
     dialog._delete.click()
     assert load_runs(path) == runs[:2]
+
+
+def test_first_steps(window):
+    welcome = window.editor_panel.welcome
+    assert welcome.isVisible()
+    welcome.field_wanted.emit()
+    # it only opens, and does not close it again
+    welcome.field_wanted.emit()
+    assert window.field.isVisible()
+    window.resize(640, 480)
+    window.grab()

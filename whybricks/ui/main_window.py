@@ -395,6 +395,12 @@ class MainWindow(QWidget):
         self._parameters_timer.timeout.connect(self._update_parameters)
         self.editor_panel.editor.textChanged.connect(self._parameters_timer.start)
 
+        welcome = self.editor_panel.welcome
+        welcome.create_wanted.connect(self.create_file)
+        welcome.field_wanted.connect(
+            lambda: self.field.isHidden() and self._toggle_view(self.field, self._side)
+        )
+        welcome.rules_wanted.connect(lambda: self._show_rules(self.field.rules_name))
         self.editor_panel.active_changed.connect(self._active_changed)
         self.editor_panel.failed.connect(self.show_failure)
         self.editor_panel.file_in_use.connect(
@@ -434,8 +440,7 @@ class MainWindow(QWidget):
         # look at the graph to see where the robot was
         self.graph.plot.hovered.connect(lambda: self.field.look_back(self.graph.plot.hovered_time))
         self.field.stop_wanted.connect(self.session.stop_program)
-        for source in (self.field, self.settings_panel):
-            source.camera_wanted.connect(self.map_camera)
+        self.field.camera_wanted.connect(self.map_camera)
         self.field.routes_wanted.connect(self._find_routes)
         self.field.route_wanted.connect(self.put_route)
         self.field.failed.connect(self.show_failure)

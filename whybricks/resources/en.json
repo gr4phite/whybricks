@@ -1,10 +1,10 @@
 {
   "about.copyVersion": "Copy version number",
-  "about.description": "Write Python programs for {lego} hubs and run them with Pybricks.",
+  "about.description": "A Python editor for World Robot Olympiad teams with {lego} hubs. It runs programs with Pybricks.",
   "about.disclaimer": "LEGO® is a trademark of the LEGO Group of companies which does not sponsor, authorize or endorse this app.",
   "about.licenseButton.label": "Licenses",
   "about.title": "About {appName}",
-  "about.unofficial": "{appName} is a hobby project and has no connection to the Pybricks team.",
+  "about.unofficial": "{appName} is a hobby project. It has no connection to the Pybricks team or to the World Robot Olympiad Association.",
   "about.version": "Version {version}, with Pybricks firmware {firmware}",
   "about.websiteButton.label": "pybricks.com",
   "alerts.copyErrorMessage": "Copy details",
@@ -18,6 +18,7 @@
   "app.graph.hide": "Close graph",
   "app.graph.show": "Open graph",
   "app.landmark.terminal": "Terminal",
+  "app.tagline": "Python for WRO robots",
   "app.terminal.hide": "Close terminal",
   "app.terminal.show": "Open terminal",
   "ble/alerts.bluetoothNotAvailable.message": "This computer has no Bluetooth adapter.",
@@ -97,7 +98,7 @@
   "creation.name": "Name",
   "creation.noTest": "Connect a hub that can do this, and stop its program.",
   "creation.open": "Open",
-  "creation.put": "Put in program",
+  "creation.put": "Save in program",
   "creation.replaces": "This replaces {name} in the open program.",
   "creation.test": "Try on the hub",
   "creation.testHelp": "This replaces the program that is on the hub.",
@@ -520,7 +521,7 @@
   "settings.app.title": "App",
   "settings.appearance.useDarkMode.label": "Dark mode",
   "settings.appearance.useLightMode.label": "Light mode",
-  "settings.appearance.zoom.help": "Use {in} and {out} to zoom.",
+  "settings.appearance.zoom.help": "Hold Ctrl and press {in} or {out} to zoom.",
   "settings.editor.check": "Find mistakes while typing",
   "settings.editor.hints": "Show parameter names",
   "settings.editor.title": "Editor",
@@ -598,5 +599,7 @@
   "usb/alerts.multiple.title": "Choose a hub",
   "usb/alerts.noHub.message": "No hub on USB. Is it plugged in and turned on?",
   "usb/alerts.notPybricks.button": "Install Pybricks",
-  "usb/alerts.notPybricks.message": "This hub doesn't have Pybricks yet."
+  "usb/alerts.notPybricks.message": "This hub doesn't have Pybricks yet.",
+  "welcome.new": "New program",
+  "welcome.rules": "Read the WRO rules"
 }

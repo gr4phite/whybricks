@@ -23,7 +23,8 @@ def install() -> None:
         f"""[Desktop Entry]
 Type=Application
 Name={APP_NAME}
-Comment=Program LEGO hubs with Pybricks
+Comment=Python editor for WRO robots with Pybricks
+Keywords=WRO;Robot;Olympiad;LEGO;Pybricks;
 Exec="{sys.executable}" -m {APP_ID}
 Path={Path(__file__).resolve().parent.parent}
 Icon={APP_ID}

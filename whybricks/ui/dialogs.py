@@ -165,7 +165,7 @@ class ProgramsDialog(Dialog):
         self._list = QListWidget()
         self._list.setAccessibleName(tr("programs.title"))
         self._list.setWordWrap(True)
-        self._list.setFixedHeight(32 * len(PROGRAMS) + 4)
+        self._list.setFixedHeight(28 * len(PROGRAMS) + 4)
         for name in PROGRAMS:
             QListWidgetItem(tr(f"programs.{name}"), self._list).setData(Qt.ItemDataRole.UserRole, name)
         self._list.currentRowChanged.connect(self._update)

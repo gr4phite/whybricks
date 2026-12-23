@@ -664,8 +664,8 @@ class Terminal(QAbstractScrollArea):
             item.setEnabled(enabled)
             item.triggered.connect(lambda: action())
 
-        add(tr("terminal.copy"), "duplicate", self.copy, "Ctrl-Shift-C", bool(self.selected_text))
-        add(tr("terminal.paste"), "clipboard", self.paste, "Ctrl-V")
+        add(tr("terminal.copy"), "duplicate", self.copy, "Ctrl+Shift+C", bool(self.selected_text))
+        add(tr("terminal.paste"), "clipboard", self.paste, "Ctrl+V")
         add(tr("terminal.selectAll"), "blank", self.select_all)
         menu.addSeparator()
         add(tr("terminal.clear"), "trash", self.clear)

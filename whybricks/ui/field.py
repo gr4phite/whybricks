@@ -955,11 +955,11 @@ class Field(QWidget):
             add("field.sheet", self.edit_sheet)
         add("field.runs", self.show_runs)
         add("field.checklist", lambda: ChecklistDialog(self._window, self.game).popup())
-        add("field.rules", lambda: self.rules_wanted.emit(self._rules_name))
+        add("field.rules", lambda: self.rules_wanted.emit(self.rules_name))
         return menu
 
     @property
-    def _rules_name(self) -> str:
+    def rules_name(self) -> str:
         return self.game.value if self.game.value in rules.RULES else "mission"
 
     def set_origin(self, origin: Origin) -> None:
