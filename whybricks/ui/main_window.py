@@ -884,7 +884,7 @@ class MainWindow(QWidget):
         if self.field.isHidden():
             self._toggle_view(self.field, self._side)
         if wants_code:
-            code = write_camera_code(camera, self.field.map.origin)
+            code = write_camera_code(camera, self.field.map.origin, self.field.map.unit)
             try:
                 source = self.editor_panel.text
                 if CODE_MARK not in source and used_names(source) & set(CODE_NAMES):

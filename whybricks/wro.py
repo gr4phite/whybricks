@@ -54,15 +54,20 @@ class Game(Enum):
 
 
 class Unit(Enum):
-    """How lengths on the field are shown. Programs always print them in mm."""
+    """What a program counts positions in. The field shows lengths in the same unit."""
 
     MM = "mm"
     CM = "cm"
 
+    @property
+    def size(self) -> int:
+        """In mm."""
+        return 10 if self is Unit.CM else 1
+
     def write(self, length: float) -> str:
         """Without the unit. The precision is 1 mm in both."""
         length = round(length)
-        return str(length) if self is Unit.MM else f"{length / 10:g}"
+        return f"{length / self.size:g}"
 
 
 # positions

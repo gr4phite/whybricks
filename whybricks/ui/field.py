@@ -30,7 +30,7 @@ from whybricks.hub.runner import AsyncRunner, UiCaller
 from whybricks.i18n import tr
 from whybricks.route import Route, Stop
 from whybricks.telemetry import Telemetry
-from whybricks.track import ROBOT, Pose, Track
+from whybricks.track import ROBOT, TRAIL_STEP, Pose, Track
 from whybricks.ui import sounds
 from whybricks.ui.route_panel import RoutePanel
 from whybricks.ui.theme import ON_ORANGE, ORANGE, RED, alpha, icon, theme
@@ -162,7 +162,7 @@ class FieldMap(QWidget):
         self.start_heading = 0.0
         self.robot_size = (200, 200)
         self.origin = Origin.START_RIGHT
-        self.unit = Unit.MM
+        self._unit = Unit.MM
         self._camera: Camera | None = None
         self._projection: Projection | None = None
         # to look back at an earlier moment
@@ -231,7 +231,22 @@ class FieldMap(QWidget):
         origin = self.origin
         if name == ROBOT and self._track.is_calculated:
             origin = Origin.START_RIGHT
-        return to_field(pose, self.frame, origin)
+        return to_field(self.in_mm(name, pose), self.frame, origin)
+
+    def in_mm(self, name: str, pose: Pose) -> Pose:
+        """Drive bases always count in mm, but programs can have another unit for positions."""
+        size = 1 if name == ROBOT and self._track.is_calculated else self._unit.size
+        return Pose(pose.x * size, pose.y * size, pose.heading)
+
+    @property
+    def unit(self) -> Unit:
+        return self._unit
+
+    @unit.setter
+    def unit(self, unit: Unit) -> None:
+        self._unit = unit
+        self._track.step = TRAIL_STEP / unit.size
+        self.update()
 
     def pose_of(self, name: str) -> Pose:
         """Where something is on the field now, or at the time to look back at."""
@@ -638,7 +653,9 @@ class Field(QWidget):
 
     def load(self) -> None:
         """Call this when another project was opened."""
-        self.map.unit = Unit.CM if self._settings.value("wro/unit", "") == Unit.CM.value else Unit.MM
+        # new projects start with the last choice
+        unit = self._get("unit", self._settings.value("wro/unit", ""))
+        self.map.unit = Unit.CM if unit == Unit.CM.value else Unit.MM
         try:
             self.game = Game(self._get("game", Game.TENNIS.value))
             self.map.origin = Origin(self._get("origin", Origin.START_RIGHT.value))
@@ -857,7 +874,7 @@ class Field(QWidget):
             key = "field.mat.offline" if self.game.has_official_mat else "field.mat.failed"
             text = f'{tr(key)} <a href="retry">{tr("tryAgain")}</a>'
         elif self._is_lost:
-            text = tr("field.lost")
+            text = tr("field.lost", unit=self.map.unit.value)
         elif self._order:
             text = "<br>".join(
                 f"<b>{escape(name)}</b>: "
@@ -891,7 +908,7 @@ class Field(QWidget):
             x, y = from_field(field.mouse.x(), field.mouse.y(), field.frame, field.origin)
             text = tr("field.mouse", x=write(x), y=write(y), unit=field.unit.value)
         elif ROBOT in self.track.paths:
-            pose = self.track.paths[ROBOT].at(field.time)
+            pose = field.in_mm(ROBOT, self.track.paths[ROBOT].at(field.time))
             text = tr(
                 "field.robot",
                 x=write(pose.x),
@@ -989,8 +1006,9 @@ class Field(QWidget):
 
     def set_unit(self, unit: Unit) -> None:
         self.map.unit = unit
+        self._set("unit", unit.value)
         self._settings.setValue("wro/unit", unit.value)
-        self._update_readout()
+        self._update_info()
         # the steps have lengths too
         self.map.route_changed.emit()
 

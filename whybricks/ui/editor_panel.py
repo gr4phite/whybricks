@@ -335,7 +335,7 @@ class EditorPanel(QWidget):
         """Opens the files that were open last time."""
         try:
             names = json.loads(self._settings.value(self._open_files_key, "[]"))
-        except ValueError:
+        except (ValueError, TypeError):
             names = []
         self._can_remember = True
         for name in names:
@@ -354,7 +354,7 @@ class EditorPanel(QWidget):
         if any(f.is_modified for f in self._files.values()):
             return False
         self._remember_state()
-        history = self._settings.value(self._open_files_key)
+        history = self._settings.value(self._open_files_key, "[]")
         self.active = None
         for name in list(self._files):
             self.close_file(name, save=False)

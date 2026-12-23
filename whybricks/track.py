@@ -21,7 +21,7 @@ MAX_SPEED = 1500
 
 @dataclass(frozen=True)
 class Pose:
-    """In mm and degrees, in the way that the program counts them. Clockwise is positive."""
+    """In mm or cm, and degrees, in the way that the program counts them. Clockwise is positive."""
 
     x: float
     y: float
@@ -29,7 +29,8 @@ class Pose:
 
 
 class Path:
-    def __init__(self) -> None:
+    def __init__(self, step: float = TRAIL_STEP) -> None:
+        self._step = step
         self.times: list[float] = []
         self.poses: list[Pose] = []
         self.trail: list[Pose] = []
@@ -40,7 +41,7 @@ class Path:
         if len(self.poses) > MAX_ROWS:
             del self.times[: MAX_ROWS // 10], self.poses[: MAX_ROWS // 10]
         last = self.trail[-1] if self.trail else None
-        if not last or math.hypot(pose.x - last.x, pose.y - last.y) >= TRAIL_STEP:
+        if not last or math.hypot(pose.x - last.x, pose.y - last.y) >= self._step:
             self.trail.append(pose)
             if len(self.trail) > MAX_ROWS:
                 del self.trail[: MAX_ROWS // 10]
@@ -55,6 +56,8 @@ class Track(QObject):
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
+        # between points of the trail, in what the program counts in
+        self.step = float(TRAIL_STEP)
         self.clear()
 
     def clear(self) -> None:
@@ -89,7 +92,7 @@ class Track(QObject):
             self.changed.emit()
 
     def _add(self, name: str, time: float, pose: Pose) -> None:
-        self.paths.setdefault(name, Path()).add(time, pose)
+        self.paths.setdefault(name, Path(self.step)).add(time, pose)
 
     def _drive(self, time: float, distance: float, heading: float) -> None:
         last = self.paths[ROBOT].poses[-1] if self.is_calculated else Pose(0, 0, heading)

@@ -5,7 +5,7 @@ import pytest
 from whybricks import camera as cam
 from whybricks.camera import CalibrationError, Camera, even_lines, find_projection, write_camera_code
 from whybricks.track import Pose
-from whybricks.wro import Origin, to_field
+from whybricks.wro import Origin, Unit, to_field
 
 HEIGHT, TILT, FOCAL = 150, math.radians(25), 300
 
@@ -89,6 +89,13 @@ def test_code(origin, on_robot):
     if on_robot:
         assert wanted[0] > 0
         assert names["camera_to_field"](150, -20) is None
+
+
+def test_code_in_centimeters():
+    names = {}
+    exec(write_camera_code(make_camera(), Origin.START_RIGHT, Unit.CM), names)
+    assert names["camera_to_field"](*see(300, 50)) == pytest.approx((30, 5), abs=0.01)
+    assert "in cm" in names["camera_to_field"].__doc__
 
 
 def test_files(tmp_path):

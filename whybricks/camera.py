@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from whybricks.track import Pose
-from whybricks.wro import Origin, from_field, to_field
+from whybricks.wro import Origin, Unit, from_field, to_field
 
 # places further away than this are too close to the horizon to be useful, in mm
 FAR = 4000
@@ -212,9 +212,11 @@ def even_lines(width: int, columns: int) -> tuple[float, ...]:
     return tuple(round(width * i / columns, 1) for i in range(1, columns))
 
 
-def write_camera_code(camera: Camera, origin: Origin) -> str:
+def write_camera_code(camera: Camera, origin: Origin, unit: Unit = Unit.MM) -> str:
     """Functions for a program that gets pixels from the camera."""
     m = camera.projection(origin).m
+    # the first two rows are lengths
+    m = [v / unit.size if i < 6 else v for i, v in enumerate(m)]
     # what is left of rounding is 0
     numbers = [f"{0 if abs(v) < 1e-12 else v:.7g}" for v in m]
     if camera.on_robot:
@@ -230,7 +232,7 @@ def write_camera_code(camera: Camera, origin: Origin) -> str:
         "",
         "",
         "def camera_to_field(u, v):",
-        f'    """Where a pixel is on the ground, in mm: {help_text}."""',
+        f'    """Where a pixel is on the ground, in {unit.value}: {help_text}."""',
         "    a, b, c, d, e, f, g, h, i = CAMERA",
         "    w = g * u + h * v + i",
         f"    if w {'<=' if camera.projection(origin).side > 0 else '>='} 0:",

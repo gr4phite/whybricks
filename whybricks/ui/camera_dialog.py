@@ -197,6 +197,7 @@ class PointMap(FieldMap):
         self.start_heading = original.start_heading
         self.robot_size = original.robot_size
         self.origin = original.origin
+        self.unit = original.unit
         self.points: list[QPointF | None] = []
         self.selected = -1
         self.mark: QPointF | None = None
@@ -498,8 +499,14 @@ class CameraDialog(Dialog):
             if place:
                 x, y = camera.to_field(place, camera.robot)
                 self._map.mark = QPointF(x, y)
+                unit = self._map.unit
                 key = "camera.readoutRobot" if camera.on_robot else "camera.readout"
-                values = {"x": round(place[0]), "y": round(place[1]), "column": column}
+                values = {
+                    "x": unit.write(place[0]),
+                    "y": unit.write(place[1]),
+                    "unit": unit.value,
+                    "column": column,
+                }
                 text = tr(key, u=round(point.x()), v=round(point.y()), **values)
             else:
                 text = tr("camera.horizon")

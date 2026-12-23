@@ -408,6 +408,34 @@ def test_route(window):
     window.grab()
 
 
+def test_positions_in_centimeters(window, tmp_path):
+    window._field_button.click()
+    field, robot_map = window.field, window.field.map
+    start = robot_map.start
+    field.set_unit(Unit.CM)
+    window.telemetry.write("x: 12.5 y: 3 heading: 0 ball x: 20 ball y: 0\nx: 14 y: 3 heading: 0\n", 0)
+    pose = robot_map.pose_of(ROBOT)
+    assert (pose.x - start.x, pose.y - start.y) == pytest.approx((140, 30))
+    assert robot_map.pose_of("ball").x - start.x == pytest.approx(200)
+    assert field._readout.text() == "Robot: x 14, y 3 cm, 0°"
+    # the trail is as fine as in mm
+    assert len(field.track.paths[ROBOT].trail) == 2
+
+    # drive bases count in mm, whatever the program does
+    window.telemetry.clear()
+    window.telemetry.write("distance: 250 heading: 0\n", 0)
+    assert robot_map.pose_of(ROBOT).x - start.x == pytest.approx(250)
+    assert field._readout.text() == "Robot: x 25, y 0 cm, 0°"
+
+    # each project has its own
+    here = window._storage.folder
+    window.open_project(tmp_path / "other")
+    assert robot_map.unit == Unit.CM
+    field.set_unit(Unit.MM)
+    window.open_project(here)
+    assert robot_map.unit == Unit.CM
+
+
 def test_programs(bluez, window):
     hub = bluez.add_hub()
 
