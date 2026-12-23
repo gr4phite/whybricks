@@ -4,7 +4,6 @@ import os
 import select
 import struct
 import threading
-import tty
 
 import pytest
 
@@ -13,6 +12,8 @@ from whybricks.hub import protocol as pb
 from whybricks.hub import usb
 from whybricks.hub.cobs import Decoder, decode, encode
 from whybricks.hub.session import Link, Runtime
+
+tty = pytest.importorskip("tty", reason="needs pseudo terminals")
 
 
 class FakeUsbHub:
