@@ -13,6 +13,20 @@ from whybricks.hub import ble
 from whybricks.hub import protocol as pb
 from whybricks.hub.runner import AsyncRunner
 from whybricks.hub.session import HubSession, Runtime
+from whybricks.ui.main_window import MainWindow
+
+# The app ends with its window. Here, Python would delete old windows in the middle of other tests,
+# and Qt can crash if something in them is still busy.
+windows: list[MainWindow] = []
+create_window = MainWindow.__init__
+
+
+def create_and_keep(self: MainWindow, *args: object) -> None:
+    windows.append(self)
+    create_window(self, *args)
+
+
+MainWindow.__init__ = create_and_keep
 
 
 @pytest.fixture(scope="session")
