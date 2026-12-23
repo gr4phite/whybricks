@@ -216,6 +216,23 @@ def add_run(path: Path, run: Run) -> None:
         writer.writerow(["" if v is None else v for v in astuple(run)])
 
 
+def delete_run(path: Path, run: Run) -> None:
+    """Removes one line and leaves the rest of the file as it is."""
+    with path.open(newline="", encoding="utf-8-sig") as file:
+        rows = list(csv.reader(file))
+    wanted = ["" if v is None else str(v) for v in astuple(run)]
+    names = [f.name for f in fields(Run)]
+    for i, row in enumerate(rows[1:], 1):
+        values = dict(zip(rows[0], row))
+        if [values.get(n, "") for n in names] == wanted:
+            del rows[i]
+            break
+    part = path.with_suffix(".part")
+    with part.open("w", newline="", encoding="utf-8") as file:
+        csv.writer(file, lineterminator="\n").writerows(rows)
+    part.replace(path)
+
+
 def best_run(runs: list[Run]) -> Run | None:
     """With the same points, the faster one is better."""
     return max(runs, key=lambda r: (r.score, -r.seconds), default=None)

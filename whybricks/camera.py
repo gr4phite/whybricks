@@ -223,7 +223,7 @@ def write_camera_code(camera: Camera, origin: Origin) -> str:
     else:
         help_text = "x and y are on the field"
     lines = [
-        f"# For pictures of {camera.width} x {camera.height} pixels.",
+        f"{CODE_MARK}{camera.width} x {camera.height} pixels.",
         "CAMERA = (",
         *(f"    {', '.join(numbers[i : i + 3])}," for i in (0, 3, 6)),
         ")",
@@ -252,6 +252,8 @@ def write_camera_code(camera: Camera, origin: Origin) -> str:
     return "\n".join(lines)
 
 
+# the first line of what is added to programs
+CODE_MARK = "# For pictures of "
 CODE_NAMES = ("CAMERA", "CAMERA_LINES", "camera_to_field", "camera_column")
 
 

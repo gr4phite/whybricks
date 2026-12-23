@@ -71,8 +71,9 @@ A `#@param` without names, behind a number, does the same for that number. For n
 comment in that file.
 
 Comments do nothing in Pybricks Code, so the program works the same there, and your files stay as they are. Only the
-copy that goes to the hub gets the code that listens for new values, and only while the panel is open. Before a
-competition, run the program once with the panel closed.
+copy that goes to the hub gets the code that listens for new values. That happens while the panel is open, or while
+there are changes that you have not saved in the program. Before a competition, save or undo them, close the panel and
+run the program once more.
 
 It doesn't work for programs that read input themselves, or on the Move Hub. A value that is only used once, for
 example in `drive_base.settings(SPEED)` before the loop, has no effect until the next run.

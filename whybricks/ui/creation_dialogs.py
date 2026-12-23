@@ -1,5 +1,6 @@
 """Draws pictures for the display of the hub and makes tunes for its speaker."""
 
+import keyword
 import re
 import time
 from collections.abc import Callable
@@ -23,6 +24,7 @@ from whybricks.creations import (
     Tune,
     built_in_icons,
     example_tune,
+    free_name,
     key_name,
 )
 from whybricks.i18n import tr
@@ -213,22 +215,28 @@ class CreationDialog(Dialog):
         width: int,
         existing: dict[str, Found],
         has_program: bool = True,
+        used: frozenset[str] = frozenset(),
     ):
         super().__init__(window, title, icon_name, width)
         self._existing = existing
         self._has_program = has_program
+        # names that stand for something else in the program
+        self._used = used - existing.keys()
+        self._saved: Picture | Tune | None = None
         self._open = DropButton("folder-open", tr("creation.open"), self._show_menu)
         self._open.setText(tr("creation.open"))
         self.body.addWidget(self._open)
 
     def _add_end(self, name: str) -> None:
-        self.name = QLineEdit(name)
+        self.name = QLineEdit(free_name(name, self._used | self._existing.keys()))
         self.name.setAccessibleName(tr("creation.name"))
         self.name.textChanged.connect(self._check)
         self.name.returnPressed.connect(self._finish)
         self._help = label("", "help")
         self._test = button(tr("creation.test"), lambda: self.test_wanted.emit(self.creation))
-        self._accept = button(tr("creation.put"), self._finish, "primary")
+        self._accept = button(
+            tr("creation.put" if self._has_program else "creation.copy"), self._finish, "primary"
+        )
         row = QHBoxLayout()
         row.addWidget(label(tr("creation.name"), wrap=False))
         row.addWidget(self.name, 1)
@@ -236,6 +244,7 @@ class CreationDialog(Dialog):
         self.body.addWidget(self._help)
         self.add_buttons(self._test, self._accept)
         self._check()
+        self._saved = self.creation
 
     @property
     def creation(self) -> Picture | Tune:
@@ -251,9 +260,20 @@ class CreationDialog(Dialog):
         self._test.setEnabled(can_test)
         self._test.setToolTip(tr("creation.testHelp" if can_test else "creation.noTest"))
 
+    @property
+    def has_changes(self) -> bool:
+        return self.creation != self._saved
+
+    def open_creation(self, creation: Picture | Tune, name: str = "") -> None:
+        if not self.confirm_discard():
+            return
+        if name:
+            self.name.setText(name)
+        self._load(creation)
+        self._saved = self.creation
+
     def open_existing(self, name: str) -> None:
-        self.name.setText(name)
-        self._load(self._existing[name].creation)
+        self.open_creation(self._existing[name].creation, name)
 
     def _show_menu(self) -> None:
         self.make_menu().exec(self._open.mapToGlobal(self._open.rect().bottomLeft()))
@@ -266,14 +286,17 @@ class CreationDialog(Dialog):
             menu.addSeparator()
         examples = menu.addMenu(tr("creation.examples"))
         for name, make in self._examples().items():
-            examples.addAction(name).triggered.connect(lambda _, make=make: self._load(make()))
+            examples.addAction(name).triggered.connect(lambda _, make=make: self.open_creation(make()))
         return menu
 
     def _check(self) -> None:
         name = self.name.text().strip()
-        is_valid = bool(re.fullmatch(r"[A-Za-z_]\w*", name, re.ASCII))
+        is_valid = bool(re.fullmatch(r"[A-Za-z_]\w*", name, re.ASCII)) and not keyword.iskeyword(name)
         if not is_valid:
             text = tr("creation.badName")
+        elif name in self._used:
+            is_valid = False
+            text = tr("creation.usedName", name=name)
         elif name in self._existing:
             text = tr("creation.replaces", name=name)
         else:
@@ -287,8 +310,14 @@ class CreationDialog(Dialog):
 
 
 class PictureDialog(CreationDialog):
-    def __init__(self, window: QWidget, existing: dict[str, Found], has_program: bool = True):
-        super().__init__(window, tr("picture.title"), "picture", 440, existing, has_program)
+    def __init__(
+        self,
+        window: QWidget,
+        existing: dict[str, Found],
+        has_program: bool = True,
+        used: frozenset[str] = frozenset(),
+    ):
+        super().__init__(window, tr("picture.title"), "picture", 440, existing, has_program, used)
         self._frames = [EMPTY]
         self._current = 0
         self._grid = LightGrid()
@@ -514,8 +543,14 @@ class NoteGrid(QWidget):
 
 
 class TuneDialog(CreationDialog):
-    def __init__(self, window: QWidget, existing: dict[str, Found], has_program: bool = True):
-        super().__init__(window, tr("tune.title"), "music", 760, existing, has_program)
+    def __init__(
+        self,
+        window: QWidget,
+        existing: dict[str, Found],
+        has_program: bool = True,
+        used: frozenset[str] = frozenset(),
+    ):
+        super().__init__(window, tr("tune.title"), "music", 760, existing, has_program, used)
         self._player = TunePlayer()
         self._grid = NoteGrid()
         self._grid.heard.connect(lambda note: self._player.play(Tune((note,))))

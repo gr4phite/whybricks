@@ -125,7 +125,12 @@ class SheetDialog(Dialog):
         self.body.addWidget(self._message)
         self._accept = button(tr("robot.save"), lambda: self.accept(self.input.toPlainText()), "primary")
         self.add_buttons(self._accept)
+        self._text = text
         self._check()
+
+    @property
+    def has_changes(self) -> bool:
+        return self.input.toPlainText() != self._text
 
     def _check(self) -> None:
         try:
@@ -237,6 +242,8 @@ class MissionScoreDialog(ScoreDialog):
 class RunsDialog(Dialog):
     """Earlier results, with the newest first."""
 
+    delete_wanted = Signal(Run)
+
     def __init__(self, window: QWidget, game: Game, runs: list[Run]):
         super().__init__(window, tr("runs.title"), "document", 680)
         if not runs:
@@ -256,7 +263,8 @@ class RunsDialog(Dialog):
         self.table.setAccessibleName(tr("runs.title"))
         self.table.setFixedHeight(280)
         self.table.setHeaderLabels([tr(f"runs.{k}") for k in ("date", "program", "score", "seconds", "note")])
-        for run in reversed(runs):
+        self._runs = runs[::-1]
+        for run in self._runs:
             score = str(run.score) if run.against is None else f"{run.score} : {run.against}"
             row = [run.date, run.program, score, f"{run.seconds} s", run.note]
             QTreeWidgetItem(self.table, row)
@@ -265,6 +273,17 @@ class RunsDialog(Dialog):
         header.setSectionsMovable(False)
         self.body.addWidget(self.table)
         self.body.addWidget(label(tr("runs.help"), "help"))
+        self._delete = button(tr("runs.delete"), self._delete_run)
+        self._delete.setEnabled(False)
+        self.table.itemSelectionChanged.connect(
+            lambda: self._delete.setEnabled(bool(self.table.selectedItems()))
+        )
+        self.add_buttons(self._delete)
+
+    def _delete_run(self) -> None:
+        if items := self.table.selectedItems():
+            self.delete_wanted.emit(self._runs[self.table.indexOfTopLevelItem(items[0])])
+            self.accept()
 
 
 class ChecklistDialog(Dialog):

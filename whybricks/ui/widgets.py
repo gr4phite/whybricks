@@ -574,7 +574,26 @@ class Dialog(QWidget):
     def accept(self, result: object = True) -> None:
         self._close(result)
 
+    @property
+    def has_changes(self) -> bool:
+        """If closing the dialog would lose something."""
+        return False
+
+    def confirm_discard(self) -> bool:
+        if not self.has_changes:
+            return True
+        question = Dialog(self.parentWidget(), width=360)
+        question.body.addWidget(label(tr("dialog.discard")))
+        discard = button(tr("dialog.discardButton"), question.accept, "danger")
+        question.add_buttons(discard, button(tr("dialog.keepButton"), question.reject, "primary"))
+        return bool(question.exec())
+
     def reject(self) -> None:
+        if self.confirm_discard():
+            self._close(None)
+
+    def close_now(self) -> None:
+        """Without a question, because the app closes."""
         self._close(None)
 
     def _close(self, result: object) -> None:
@@ -631,7 +650,8 @@ class Dialog(QWidget):
         QPainter(self).fillRect(self.rect(), alpha("#111418", 0.7))
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        if not self.card.geometry().contains(event.position().toPoint()):
+        # a click next to the dialog is easy to do by accident
+        if not self.has_changes and not self.card.geometry().contains(event.position().toPoint()):
             self.reject()
 
     def keyPressEvent(self, event) -> None:

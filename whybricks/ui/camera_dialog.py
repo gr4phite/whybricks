@@ -1,5 +1,6 @@
 """Matches a picture of a camera with the field, to know what each pixel shows."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, QSettings, Qt, Signal
@@ -270,12 +271,12 @@ class CameraDialog(Dialog):
         field: FieldMap,
         camera: Camera | None,
         picture: QImage,
-        live_picture: QImage | None,
+        live_picture: Callable[[], QImage | None],
         has_program: bool,
     ):
         super().__init__(window, tr("camera.title"), "camera", max(600, min(1100, window.width() - 40)))
         self._settings = settings
-        self._live_picture = live_picture
+        self._saved: Camera | None = None
         self._projection: Projection | None = None
         # a point in the picture and the same one on the field. One of them can be missing.
         self._pairs: list[tuple[QPointF | None, QPointF | None]] = []
@@ -293,9 +294,10 @@ class CameraDialog(Dialog):
         top.setSpacing(6)
         top.addWidget(button(tr("camera.open"), self._open))
         top.addWidget(button(tr("camera.paste"), self._paste))
-        live = button(tr("camera.live"), lambda: self.set_picture(self._live_picture))
-        live.setEnabled(live_picture is not None)
-        live.setToolTip("" if live_picture is not None else tr("camera.liveHelp"))
+        live = button(tr("camera.live"), lambda: self.set_picture(live_picture() or QImage()))
+        has_live_picture = live_picture() is not None
+        live.setEnabled(has_live_picture)
+        live.setToolTip("" if has_live_picture else tr("camera.liveHelp"))
         top.addWidget(live)
         top.addStretch()
         top.addWidget(self._on_robot)
@@ -338,12 +340,18 @@ class CameraDialog(Dialog):
         self._columns.changed.connect(self._columns_changed)
         QShortcut(QKeySequence.StandardKey.Paste, self, self._paste)
 
-        if camera and not picture.isNull():
+        # the picture can be from somewhere else by now
+        if camera and (picture.width(), picture.height()) == (camera.width, camera.height):
             self._picture.image = picture
             self._map.start = camera.robot if camera.on_robot else self._map.start
             self._pairs = [(QPointF(*p), QPointF(*f)) for p, f in zip(camera.pixels, camera.places)]
             self._picture.lines = list(camera.lines)
         self._update()
+        self._saved = self.camera
+
+    @property
+    def has_changes(self) -> bool:
+        return bool(self._pairs) and self.camera != self._saved
 
     # picture
 

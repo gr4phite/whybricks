@@ -1,6 +1,7 @@
 """The main window. Connects the user interface to the hub and the files."""
 
 import io
+import json
 import logging
 import sys
 import time
@@ -14,13 +15,14 @@ from PySide6.QtGui import QIcon, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
 from whybricks import desktop
-from whybricks.camera import CODE_NAMES, load_camera, save_camera, write_camera_code
+from whybricks.camera import CODE_MARK, CODE_NAMES, load_camera, save_camera, write_camera_code
 from whybricks.constants import APP_NAME, URL_BLUETOOTH_HELP
 from whybricks.creations import (
     Picture,
     find_creations,
     put_code,
     put_in_program,
+    used_names,
     write_call,
     write_code,
     write_test,
@@ -40,7 +42,7 @@ from whybricks.python.modules import (
     compile_mpy,
     validate_file_name,
 )
-from whybricks.python.parameters import Key, Value, set_values
+from whybricks.python.parameters import set_values
 from whybricks.telemetry import Telemetry
 from whybricks.ui.camera_dialog import CameraDialog
 from whybricks.ui.creation_dialogs import CreationDialog, PictureDialog, TuneDialog
@@ -383,6 +385,7 @@ class MainWindow(QWidget):
         self.settings_panel.desktop_wanted.connect(self._install_desktop)
 
         self.parameters_panel.send_wanted.connect(self.session.send_input)
+        self.parameters_panel.values_changed.connect(self._keep_values)
         self.parameters_panel.save_wanted.connect(self.save_parameters)
         self._parameters_timer = QTimer(self, singleShot=True, interval=400)
         self._parameters_timer.timeout.connect(self._update_parameters)
@@ -396,6 +399,7 @@ class MainWindow(QWidget):
             )
         )
         self.editor_panel.changed_externally.connect(self._show_external_change)
+        self.docs.update_failed.connect(lambda: self.show_text(tr("docs.wro.failed"), "warning", "rules"))
         self.editor_panel.docs_wanted.connect(self._show_docs)
         self.editor_panel.no_definition.connect(
             lambda name: self.show_text(tr("editor.noDefinition", name=name), key="definition")
@@ -582,29 +586,52 @@ class MainWindow(QWidget):
         files = self.editor_panel.contents()
         if name in files:
             self.field.program = name
-            if self._tweaks:
+            self.parameters_panel.commit()
+            self.parameters_panel.show_program(files, name)
+            changed = self.parameters_panel.changed
+            if self._tweaks or changed:
                 info = self.session.info
                 can_listen = (
                     info.file_format == pb.FileFormat.MULTI_MPY6 and info.pnp_id.product != HubKind.MOVE
                 )
                 files = self.parameters_panel.prepare(files, name, can_listen)
+                if changed and not self._tweaks:
+                    self._show_changed_parameters([p.name for p in changed])
             self.session.run_program(name, files[name], files)
         else:
             self.show_failure("notifications.editor.failedToOpenFile", OSError(name))
 
     @property
     def _tweaks(self) -> bool:
-        """Values only count while the panel is there, or it would not be clear what runs."""
+        """If the panel is open."""
         return not self._sidebar.isHidden() and self._sidebar.currentWidget() is self.parameters_panel
+
+    @property
+    def _values_key(self) -> str:
+        return f"parameters/{self._storage.key}"
+
+    def _load_values(self) -> None:
+        """Changes that were not saved in the program yet are kept for each project."""
+        try:
+            saved = json.loads(self._settings.value(self._values_key, "[]"))
+            values = {(str(file), str(name)): value for file, name, value in saved}
+        except (ValueError, TypeError):
+            values = {}
+        self.parameters_panel.set_values(values)
+
+    def _keep_values(self) -> None:
+        saved = [[file, name, value] for (file, name), value in self.parameters_panel.values.items()]
+        self._settings.setValue(self._values_key, json.dumps(saved))
 
     def _update_parameters(self) -> None:
         if self._tweaks and self.session.runtime not in (Runtime.LOADING, Runtime.RUNNING, Runtime.STOPPING):
             program = self.main_program or self.editor_panel.active
             self.parameters_panel.show_program(self.editor_panel.contents(), program)
 
-    def save_parameters(self, values: dict[Key, Value]) -> None:
+    def save_parameters(self) -> None:
         """Writes the values from the panel to the files."""
         files = self.editor_panel.contents()
+        values = dict(self.parameters_panel.values)
         program = self.parameters_panel.program
         try:
             for name, text in set_values(files, program, values).items():
@@ -615,6 +642,17 @@ class MainWindow(QWidget):
         except OSError as e:
             self.show_error(e)
         self.parameters_panel.show_program(self.editor_panel.contents(), program)
+        self._keep_values()
+
+    def _show_changed_parameters(self, names: list[str]) -> None:
+        """The panel is closed, so it would not be clear that the file says something else."""
+        toast = Toast(self.toaster, "primary", "sliders")
+        toast.add_text(tr("parameters.running", names=", ".join(names)))
+        toast.add_buttons(
+            ("", tr("parameters.save"), self.save_parameters, True),
+            ("", tr("parameters.undo"), self.parameters_panel.undo, True),
+        )
+        self.toaster.show_toast(toast, "parameters", 8000)
 
     def _send_input(self, text: str) -> None:
         if not self.session.send_input(text):
@@ -689,15 +727,16 @@ class MainWindow(QWidget):
         """Draws a picture or makes a tune, and puts it in the open program."""
         name, source = self.editor_panel.active, self.editor_panel.text
         is_picture = kind is PictureDialog
-        existing = {}
+        existing, used = {}, frozenset()
         if name:
             try:
                 found = find_creations(source)
+                used = frozenset(used_names(source))
             except (SyntaxError, ValueError):
                 self.show_text(tr("creation.failed"), "danger", "creation")
                 return
             existing = {n: f for n, f in found.items() if isinstance(f.creation, Picture) == is_picture}
-        dialog = kind(self, existing, bool(name))
+        dialog = kind(self, existing, bool(name), used)
         line = self.editor_panel.editor.textCursor().blockNumber() + 1
         for old, place in existing.items():
             if place.first_line <= line <= place.last_line:
@@ -710,7 +749,7 @@ class MainWindow(QWidget):
             dialog.set_can_test(self.session.can_run and can_do)
 
         def test(creation: object) -> None:
-            self._is_test = True
+            self._is_test = self.session.can_run
             hub = "EV3Brick" if product() == HubKind.EV3 else "PrimeHub"
             self.session.run_program("test.py", write_test(creation, hub), {})
 
@@ -755,7 +794,7 @@ class MainWindow(QWidget):
             self.field.map,
             camera,
             QImage(str(picture_path)) if camera else QImage(),
-            self.camera.picture,
+            lambda: self.camera.picture,
             has_program=bool(name),
         ).exec()
         if not result:
@@ -768,13 +807,18 @@ class MainWindow(QWidget):
         except OSError as e:
             self.show_failure("camera.failed", e)
             return
-        self.field.load_camera()
+        self.field.show_camera(True)
         if self.field.isHidden():
             self._toggle_view(self.field, self._side)
         if wants_code:
             code = write_camera_code(camera, self.field.map.origin)
             try:
-                text, line = put_code(self.editor_panel.text, CODE_NAMES, code)
+                source = self.editor_panel.text
+                if CODE_MARK not in source and used_names(source) & set(CODE_NAMES):
+                    QApplication.clipboard().setText(f"{code}\n")
+                    self.show_text(tr("camera.usedNames", names=", ".join(CODE_NAMES)), "warning", "creation")
+                    return
+                text, line = put_code(source, CODE_NAMES, code)
             except (SyntaxError, ValueError):
                 self.show_text(tr("creation.failed"), "danger", "creation")
                 return
@@ -824,6 +868,7 @@ class MainWindow(QWidget):
         self.setWindowTitle(f"{self._storage.folder.name} – {APP_NAME}")
         self.editor_panel.restore()
         self.field.load()
+        self._load_values()
         self.git.refresh()
 
     # files
@@ -1147,7 +1192,7 @@ class MainWindow(QWidget):
         self._settings.setValue("window/geometry", self.saveGeometry())
         self._usb_timer.stop()
         for dialog in self.findChildren(Dialog):
-            dialog.reject()
+            dialog.close_now()
         self.camera.hide()
         self.editor_panel.shutdown()
         self.engine.stop()

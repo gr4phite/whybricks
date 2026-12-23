@@ -315,6 +315,30 @@ def put_code(source: str, names: tuple[str, ...], code: str) -> tuple[str, int]:
     return "\n".join(lines), first + 1
 
 
+def used_names(source: str) -> set[str]:
+    """Everything that a program defines or imports at the top. Raises SyntaxError."""
+    names = set()
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            names.update((a.asname or a.name).partition(".")[0] for a in node.names)
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            names.add(node.name)
+        else:
+            names.update(
+                n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+            )
+    return names
+
+
+def free_name(name: str, used: set[str]) -> str:
+    number = 2
+    result = name
+    while result in used:
+        result = f"{name}_{number}"
+        number += 1
+    return result
+
+
 def _update_call(source: str, name: str, creation: Picture | Tune) -> str:
     """The speed is not in the list, but where the program uses it."""
     if isinstance(creation, Tune):

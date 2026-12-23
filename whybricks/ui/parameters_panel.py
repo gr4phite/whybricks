@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
 from whybricks.i18n import tr
+from whybricks.python.modules import find_modules
 from whybricks.python.parameters import (
     Key,
     Parameter,
@@ -13,6 +14,7 @@ from whybricks.python.parameters import (
     Value,
     can_be_live,
     find_parameters,
+    is_readable,
     prepare,
     read_value,
     write_value,
@@ -36,13 +38,13 @@ class ValueField(QLineEdit):
         self.setFixedWidth(72)
         self.setToolTip(tr("parameters.fieldHelp"))
         self.show_value(value)
-        self.editingFinished.connect(self._finish)
+        self.editingFinished.connect(self.commit)
 
     def show_value(self, value: Value) -> None:
         self.value = value
         self.setText(write_value(value))
 
-    def _finish(self) -> None:
+    def commit(self) -> None:
         value = read_value(self.text())
         if value is None or isinstance(value, bool):
             self.show_value(self.value)
@@ -55,7 +57,7 @@ class ValueField(QLineEdit):
         self.changed.emit(value)
 
     def step(self, count: int) -> None:
-        self._finish()
+        self.commit()
         if isinstance(self.value, int):
             self._set(self.value + count)
             return
@@ -142,7 +144,8 @@ class Row(QWidget):
 class ParametersPanel(QWidget):
     # text for the program
     send_wanted = Signal(str)
-    save_wanted = Signal(object)
+    save_wanted = Signal()
+    values_changed = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -170,9 +173,7 @@ class ParametersPanel(QWidget):
         self._help = label("", "help")
         layout.addWidget(self._help)
         self._undo = button(tr("parameters.undo"), self.undo)
-        self._save = button(
-            tr("parameters.save"), lambda: self.save_wanted.emit(dict(self.values)), "primary"
-        )
+        self._save = button(tr("parameters.save"), self.save_wanted.emit, "primary")
         buttons = QHBoxLayout()
         buttons.addWidget(self._undo)
         buttons.addWidget(self._save, 1)
@@ -186,14 +187,30 @@ class ParametersPanel(QWidget):
         """Lists what is in the files now."""
         if (files, program) == (self._files, self.program):
             return
+        if program == self.program and not is_readable(files, program):
+            # somebody is typing, so wait until it makes sense again
+            return
         self._files, self.program = files, program
         old = [(p.key, p.value) for p in self._parameters]
         self._parameters = find_parameters(files, program) if program else []
         self._can_be_live = bool(program) and can_be_live(files, program)
         now = {p.key: p.value for p in self._parameters}
-        self.values = {k: v for k, v in self.values.items() if k in now and v != now[k]}
+        # values can also be from a program that is not shown now
+        shown = (
+            {file for file, _ in find_modules(program, files.get(program, ""), files.get).values()}
+            if program
+            else set()
+        )
+        self.values = {k: v for k, v in self.values.items() if k[0] not in shown or k in now and v != now[k]}
         if [(p.key, p.value) for p in self._parameters] != old:
             self._make_rows()
+        self._update()
+
+    def set_values(self, values: dict[Key, Value]) -> None:
+        """Call this when another project was opened."""
+        self.values = values
+        self._files, self.program, self._parameters = {}, None, []
+        self._make_rows()
         self._update()
 
     def _make_rows(self) -> None:
@@ -210,6 +227,17 @@ class ParametersPanel(QWidget):
             self._list.addWidget(row)
         self._list.addStretch()
 
+    @property
+    def changed(self) -> list[Parameter]:
+        """What differs from the files of this program."""
+        return [p for p in self._parameters if p.key in self.values]
+
+    def commit(self) -> None:
+        """Takes what was typed, also without the enter key."""
+        for row in self.rows:
+            if row.field:
+                row.field.commit()
+
     def value_of(self, parameter: Parameter) -> Value:
         return self.values.get(parameter.key, parameter.value)
 
@@ -223,6 +251,7 @@ class ParametersPanel(QWidget):
             if not self._timer.isActive():
                 self._timer.start()
         self._update()
+        self.values_changed.emit()
 
     def undo(self) -> None:
         for row in self.rows:
@@ -238,6 +267,7 @@ class ParametersPanel(QWidget):
 
     def prepare(self, files: dict[str, str], program: str, can_listen: bool) -> dict[str, str]:
         """Returns the files for the hub, with the values from here."""
+        self.commit()
         self.show_program(files, program)
         if not can_listen:
             self._running = None
@@ -262,7 +292,7 @@ class ParametersPanel(QWidget):
         self._title.setText(self.program or tr("parameters.title"))
         for b in (self._undo, self._save):
             b.setVisible(bool(self._parameters))
-            b.setEnabled(bool(self.values))
+            b.setEnabled(bool(self.changed))
         if not self._parameters:
             text = f"{tr('parameters.empty')}<br><br><code>#@param SPEED, KP</code>"
         elif self.is_live:

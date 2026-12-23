@@ -188,6 +188,18 @@ def find_parameters(files: dict[str, str], program: str) -> list[Parameter]:
     return [p for p in result if p.is_marked] or result
 
 
+def is_readable(files: dict[str, str], program: str | None) -> bool:
+    """If there is no syntax error in the program and its modules."""
+    if not program:
+        return True
+    try:
+        for _, text in find_modules(program, files.get(program, ""), files.get).values():
+            ast.parse(text)
+    except (SyntaxError, ValueError):
+        return False
+    return True
+
+
 def _apply(text: str, edits: list[tuple[int, int, str]]) -> str:
     for start, end, new in sorted(edits, reverse=True):
         text = text[:start] + new + text[end:]

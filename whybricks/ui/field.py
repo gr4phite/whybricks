@@ -1,5 +1,6 @@
 """Shows the robot on a WRO field, next to the clock of the match."""
 
+import logging
 import math
 import random
 from collections.abc import Callable
@@ -56,6 +57,7 @@ from whybricks.wro import (
     Sheet,
     SheetError,
     add_run,
+    delete_run,
     draw_balls,
     from_field,
     load_runs,
@@ -64,9 +66,12 @@ from whybricks.wro import (
     turn_to,
 )
 
+logger = logging.getLogger(__name__)
+
 MARGIN = 8
 SNAP_DISTANCE = 40
-FLOATING_WIDTH = 232
+# the buttons that float above this
+FLOATING_HEIGHT = 46
 BALL_ORANGE = "#ffa024"
 BALL_PURPLE = "#8b3fc7"
 TRAIL = "#d6246e"
@@ -437,6 +442,8 @@ class Field(QWidget):
         self._saw_start = False
         self._order: list[tuple[str, list[str]]] = []
         self._loading: Path | str | None = None
+        self._needs_mat = False
+        self._mat_failed = False
         self.setObjectName("field")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
 
@@ -465,10 +472,11 @@ class Field(QWidget):
         self._draw_button = IconButton("dice", "", self.draw)
         self._info = label("", "muted")
         self._info.setContentsMargins(6, 0, 6, 0)
-        # next to the buttons that float above this
+        self._info.setOpenExternalLinks(False)
+        self._info.linkActivated.connect(lambda _: self._retry())
         self._readout = label("", "muted")
-        self._readout.setFixedHeight(42)
-        self._readout.setContentsMargins(6, 0, FLOATING_WIDTH, 0)
+        self._readout.setFixedHeight(20)
+        self._readout.setContentsMargins(6, 0, 6, 0)
 
         top = QHBoxLayout()
         top.setSpacing(0)
@@ -487,9 +495,10 @@ class Field(QWidget):
         layout.setSpacing(4)
         layout.addLayout(top)
         layout.addLayout(middle)
+        layout.addWidget(self._readout)
         layout.addWidget(self._info)
         layout.addWidget(self.map, 1)
-        layout.addWidget(self._readout)
+        layout.addSpacing(FLOATING_HEIGHT)
         theme.changed.connect(self._update_clock)
 
         self.game = Game.TENNIS
@@ -534,7 +543,7 @@ class Field(QWidget):
             self.map.camera = None
             self.failed.emit("camera.failed", e)
 
-    def _show_camera(self, on: bool) -> None:
+    def show_camera(self, on: bool) -> None:
         self._settings.setValue("wro/camera", on)
         self.load_camera()
 
@@ -557,7 +566,11 @@ class Field(QWidget):
         self.map.measured = None
         self.map.set_background(QImage())
         self._order = []
-        self._load_mat()
+        self._needs_mat = game.has_official_mat or game == Game.OTHER
+        self._mat_failed = False
+        self._loading = None
+        if self.isVisible():
+            self._load_mat()
         self._draw_time()
         name = "field.draw.balls" if game == Game.TENNIS else "field.draw.missions"
         self._draw_button.setToolTip(tr(name))
@@ -571,9 +584,14 @@ class Field(QWidget):
 
     # mats
 
+    def showEvent(self, event) -> None:
+        self._load_mat()
+
     def _load_mat(self) -> None:
-        """Mats take a moment to read, and longer to download."""
-        self._loading = None
+        """Mats take a moment to read, and longer to download. Only if somebody looks."""
+        if not self._needs_mat:
+            return
+        self._needs_mat = False
         name = self.game.value
         if self.game.has_official_mat:
             self._loading = name
@@ -599,7 +617,8 @@ class Field(QWidget):
         if not error and future.result().isNull():
             error = ValueError(str(wanted))
         if error:
-            self.failed.emit("field.mat.failed", error)
+            logger.warning("no game mat: %r", error)
+            self._mat_failed = True
         else:
             self.map.set_background(future.result())
         self._update_info()
@@ -631,6 +650,8 @@ class Field(QWidget):
                 self.edit_sheet()
                 sheet = self._get_sheet()
             self._order = sheet.shuffled if sheet else []
+            if not self._order:
+                return
         self._draw_time()
         self.map.update()
         self._update_info()
@@ -683,6 +704,9 @@ class Field(QWidget):
         else:
             text = tr("field.clock.done", seconds=int(clock.elapsed))
         self._state.setText(text)
+        # it would start over
+        self._draw_button.setEnabled(not clock.is_running)
+        self._game_button.setEnabled(not clock.is_running)
         icon_name, name = ("stop", "stop") if clock.is_running else ("play", "start")
         if self._start_button.icon_name != icon_name or not self._start_button.toolTip():
             self._start_button.icon_name = icon_name
@@ -697,9 +721,27 @@ class Field(QWidget):
         self.map.update()
         self._update_info()
 
+    @property
+    def _is_lost(self) -> bool:
+        """If the robot is far outside, so that nobody would see it."""
+        if ROBOT not in self.track.paths:
+            return False
+        pose = self.map.pose_of(ROBOT)
+        return not (-300 < pose.x < FIELD_WIDTH + 300 and -300 < pose.y < FIELD_HEIGHT + 300)
+
+    def _retry(self) -> None:
+        self._needs_mat, self._mat_failed = True, False
+        self._load_mat()
+        self._update_info()
+
     def _update_info(self) -> None:
         if self._loading:
             text = tr("field.mat.loading")
+        elif self._mat_failed:
+            key = "field.mat.offline" if self.game.has_official_mat else "field.mat.failed"
+            text = f'{tr(key)} <a href="retry">{tr("tryAgain")}</a>'
+        elif self._is_lost:
+            text = tr("field.lost")
         elif self._order:
             text = "<br>".join(
                 f"<b>{escape(name)}</b>: "
@@ -783,7 +825,7 @@ class Field(QWidget):
         action.setCheckable(True)
         action.setChecked(self._is_on("camera", True))
         action.setEnabled(self.camera_path.exists())
-        action.toggled.connect(self._show_camera)
+        action.toggled.connect(self.show_camera)
         menu.addSeparator()
         if self.game.is_mission:
             add("field.sheet", self.edit_sheet)
@@ -828,7 +870,10 @@ class Field(QWidget):
     def _get_sheet(self) -> Sheet | None:
         try:
             return parse_sheet(self._read_sheet())
-        except (OSError, UnicodeDecodeError, SheetError) as e:
+        except SheetError:
+            # the dialog to edit it shows what is wrong
+            return None
+        except (OSError, UnicodeDecodeError) as e:
             self.failed.emit("field.sheet.failed", e)
             return None
 
@@ -846,7 +891,7 @@ class Field(QWidget):
             result = TennisScoreDialog(self._window, seconds).exec()
         else:
             sheet = self._get_sheet()
-            if sheet is not None and not sheet.missions:
+            if sheet is None or not sheet.missions:
                 self.edit_sheet()
                 sheet = self._get_sheet()
             if sheet is None or not sheet.missions:
@@ -869,4 +914,13 @@ class Field(QWidget):
         except (OSError, UnicodeDecodeError) as e:
             self.failed.emit("field.runs.failed", e)
             return
-        RunsDialog(self._window, self.game, runs).popup()
+        dialog = RunsDialog(self._window, self.game, runs)
+        dialog.delete_wanted.connect(self._delete_run)
+        dialog.popup()
+
+    def _delete_run(self, run: Run) -> None:
+        try:
+            delete_run(self._runs_path, run)
+        except OSError as e:
+            self.failed.emit("field.runs.failed", e)
+        self.show_runs()

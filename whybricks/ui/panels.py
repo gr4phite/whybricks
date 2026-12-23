@@ -519,6 +519,9 @@ class Welcome(QWidget):
 class Docs(QFrame):
     """The documentation and the WRO rules. Each is loaded when it is shown for the first time."""
 
+    # the rules that are here are still good
+    update_failed = Signal()
+
     def __init__(self, runner: AsyncRunner) -> None:
         super().__init__()
         self._runner = runner
@@ -541,6 +544,8 @@ class Docs(QFrame):
         self._message = label("", "muted")
         self._message.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._message.setMargin(20)
+        self._message.setOpenExternalLinks(False)
+        self._message.linkActivated.connect(lambda _: self._download())
         row = QHBoxLayout()
         row.setContentsMargins(4, 4, 4, 4)
         row.addWidget(self._choice, 1)
@@ -645,7 +650,10 @@ class Docs(QFrame):
             self._layout.addWidget(self._rules, 1)
         if self._shown_rules != path:
             self._shown_rules = path
-            self._document.load(str(path))
+            if self._document.load(str(path)) != type(self._document).Error.None_:
+                self._shown_rules = None
+                self._update(f'{tr("docs.wro.broken")}<br><a href="retry">{tr("tryAgain")}</a>')
+                return
             self._start_search(self._search.text())
         self._update()
 
@@ -661,17 +669,28 @@ class Docs(QFrame):
         self._shown_rules = None
         if not self._rules_wanted:
             return
-        if error:
-            self._update(tr("docs.wro.failed"))
+        has_old = bool(rules.find(rules.RULES[self._rules_wanted]))
+        if error and has_old:
+            self._show_wanted()
+            self.update_failed.emit()
+        elif error:
+            self._update(f'{tr("docs.wro.failed")}<br><a href="retry">{tr("tryAgain")}</a>')
         else:
             self._show_wanted()
 
+    def _mark_search(self, is_missing: bool) -> None:
+        self._search.setProperty("invalid", is_missing)
+        self._search.setToolTip(tr("editor.noResults") if is_missing else "")
+        self._search.style().polish(self._search)
+
     def _start_search(self, text: str) -> None:
+        self._mark_search(False)
         self._results.setSearchString(text if len(text) > 1 else "")
         self._result = -1
 
     def _find_next(self) -> None:
         count = self._results.rowCount(QModelIndex())
+        self._mark_search(not count and bool(self._search.text()))
         if count:
             self._result = (self._result + 1) % count
             self._rules.setCurrentSearchResultIndex(self._result)
