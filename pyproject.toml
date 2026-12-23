@@ -29,6 +29,7 @@ whybricks = "whybricks.app:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
+package = ["pillow>=11", "pyinstaller>=6.15"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["whybricks"]
