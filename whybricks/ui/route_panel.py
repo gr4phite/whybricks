@@ -31,6 +31,7 @@ class RoutePanel(QWidget):
         super().__init__()
         self._map = field_map
         self._settings = settings
+        self._storage = storage
         self._is_filling = False
         # to go on where it was closed
         self.last = Route(is_compass=settings.value("wro/compassTurns", False, bool))
@@ -105,9 +106,13 @@ class RoutePanel(QWidget):
     def _is_compass(self) -> bool:
         return self._compass.isChecked()
 
-    def forget(self) -> None:
-        """Another field has other places."""
-        self.last = Route(is_compass=self._is_compass)
+    @property
+    def _key(self) -> str:
+        return f"wro/route-{self._map.game.value}-{self._storage.key}"
+
+    def load(self) -> None:
+        """Goes on with the route for this field, also from last time."""
+        self.last = Route.load(self._settings.value(self._key, "")) or Route(is_compass=self._is_compass)
         if self._map.route is not None:
             self._map.set_route(self.last)
 
@@ -158,7 +163,9 @@ class RoutePanel(QWidget):
         route = self._map.route
         if route is None:
             return
-        self.last = route
+        if route != self.last:
+            self.last = route
+            self._settings.setValue(self._key, route.save())
         self._is_filling = True
         self._compass.setChecked(route.is_compass)
         self._compass.update()

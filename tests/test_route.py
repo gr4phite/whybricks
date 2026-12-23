@@ -74,6 +74,12 @@ def test_pseudo_code_and_back(is_compass, frame, heading):
     assert steps(found.route, frame, heading) == lines
 
 
+def test_save():
+    assert Route.load(ROUTE.save()) == ROUTE
+    for text in ("", "[]", "{", '{"stops": [[1]], "compass": true}'):
+        assert Route.load(text) is None
+
+
 def test_other_comments():
     assert find_routes("# Route a:\n# my notes\n# drive forward 5 mm\n# Route\n", FRAME, 0) == {}
 

@@ -679,7 +679,7 @@ class Field(QWidget):
         (self.map.start_heading,) = self._get_numbers(f"heading-{game.value}", (0.0,))
         self.map.balls = None
         self.map.measured = None
-        self.route_panel.forget()
+        self.route_panel.load()
         self.map.set_background(QImage())
         self._order = []
         self._needs_mat = game.has_official_mat or game == Game.OTHER

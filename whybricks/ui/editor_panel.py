@@ -173,6 +173,8 @@ class EditorPanel(QWidget):
         # in the order that they were used last
         self._history: list[str] = []
         self.active: str | None = None
+        # not before the list from last time was read
+        self._can_remember = False
 
         self.tabs = TabBar()
         self.tabs.open_wanted.connect(self.open)
@@ -292,7 +294,8 @@ class EditorPanel(QWidget):
     def _update(self) -> None:
         self._stack_layout.setCurrentIndex(0 if self.active is None else 1)
         self.tabs.update_tabs(list(self._files), self.active)
-        self._settings.setValue(self._open_files_key, json.dumps(self._history))
+        if self._can_remember:
+            self._settings.setValue(self._open_files_key, json.dumps(self._history))
         self._stack.setAccessibleName(self.active or tr("editor.welcome"))
         module = Path(self.active).with_suffix("").as_posix().replace("/", ".") if self.active else ""
         self.insight.module = self._completion.module = module
@@ -334,6 +337,7 @@ class EditorPanel(QWidget):
             names = json.loads(self._settings.value(self._open_files_key, "[]"))
         except ValueError:
             names = []
+        self._can_remember = True
         for name in names:
             if self._storage.exists(name) and self._storage.lock(name):
                 self.open(name)

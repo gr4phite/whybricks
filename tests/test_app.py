@@ -17,6 +17,7 @@ from whybricks.hub.runner import AsyncRunner
 from whybricks.hub.session import Link, Runtime
 from whybricks.python.completion import CompletionStatus
 from whybricks.python.modules import compile_multi_mpy
+from whybricks.route import Route, Stop
 from whybricks.ui.dialogs import (
     HubChooser,
     NameDialog,
@@ -28,6 +29,7 @@ from whybricks.ui.dialogs import (
 from whybricks.ui.firmware_dialog import FirmwareDialog
 from whybricks.ui.main_window import MainWindow
 from whybricks.ui.theme import theme
+from whybricks.wro import Game, Unit
 
 pytestmark = pytest.mark.skipif(not VENDOR.exists(), reason="run scripts/fetch_assets.py first")
 
@@ -284,6 +286,43 @@ def test_files_are_saved_and_restored(window):
     window._settings.setValue(window.editor_panel._open_files_key, '["main.py", "other.py", "gone.py"]')
     window.editor_panel.restore()
     assert window.editor_panel.active == "other.py"
+
+
+def test_everything_is_still_there_after_a_restart(window):
+    window._storage.write("main.py", "")
+    window._storage.write("other.py", "KP = 1.5\n")
+    window.editor_panel.open("main.py")
+    window.editor_panel.open("other.py")
+    window.set_main_program("other.py")
+    window.parameters_button.click()
+    window._update_parameters()
+    window.parameters_panel.rows[0].field.step(1)
+    window._field_button.click()
+    window.field.set_game(Game.EMPTY)
+    window.field.set_unit(Unit.CM)
+    window.field._route_button.click()
+    route = Route((Stop(300, 400, turn=90), Stop(500, 400, backwards=True)))
+    window.field.map.set_route(route)
+    window.settings_panel.check.click()
+    window.close()
+
+    again = MainWindow(window._settings, FileStorage(window._storage.folder), window._runner)
+    again.show()
+    again.start()
+    try:
+        assert list(again.editor_panel._files) == ["main.py", "other.py"]
+        assert again.editor_panel.active == "other.py" and again.main_program == "other.py"
+        assert again.parameters_panel.isVisible() and again.field.isVisible()
+        assert again.parameters_panel.values == {("other.py", "KP"): 1.6}
+        assert again.field.game == Game.EMPTY and again.field.map.unit == Unit.CM
+        assert not again.settings_panel.check.isChecked()
+        again.field._route_button.click()
+        assert again.field.map.route == route
+        # each field has its own
+        again.field.set_game(Game.TENNIS)
+        assert again.field.map.route == Route()
+    finally:
+        again.close()
 
 
 def test_file_open_in_other_window(window, tmp_path):

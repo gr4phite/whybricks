@@ -4,6 +4,7 @@ With compass turns, the robot turns to a direction on the field. Mistakes in one
 turn then don't add up in the next ones, unlike with turns by some angle.
 """
 
+import json
 import math
 import re
 from dataclasses import dataclass, replace
@@ -38,6 +39,24 @@ class Route:
     stops: tuple[Stop, ...] = ()
     # turns to a direction instead of by an angle
     is_compass: bool = False
+
+    def save(self) -> str:
+        return json.dumps(
+            {"compass": self.is_compass, "stops": [[s.x, s.y, s.backwards, s.turn] for s in self.stops]}
+        )
+
+    @classmethod
+    def load(cls, text: str) -> "Route | None":
+        """Returns nothing if the text is not a route."""
+        try:
+            data = json.loads(text)
+            stops = [
+                Stop(float(x), float(y), bool(backwards), None if turn is None else int(turn))
+                for x, y, backwards, turn in data["stops"]
+            ]
+            return cls(tuple(stops), bool(data["compass"]))
+        except (ValueError, TypeError, KeyError):
+            return None
 
     def legs(self, frame: Pose) -> list[Leg]:
         """What to drive from the start. The heading of the frame is what the program calls 0."""
