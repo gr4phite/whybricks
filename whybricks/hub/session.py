@@ -116,10 +116,6 @@ class HubSession(QObject):
         self._set_link(Link.CONNECTING, Transport.BLUETOOTH)
         self.runner.submit(self._open(self._find_and_connect(self._last_hub)))
 
-    @property
-    def last_address(self) -> str:
-        return self._last_hub.address if self._last_hub else ""
-
     async def _find_and_connect(self, hub: ble.FoundHub) -> HubConnection:
         found = asyncio.get_running_loop().create_future()
 

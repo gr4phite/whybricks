@@ -1,3 +1,5 @@
+"""Starts the app."""
+
 import argparse
 import logging
 import signal

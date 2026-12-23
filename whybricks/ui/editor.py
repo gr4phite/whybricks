@@ -122,7 +122,6 @@ class CodeEditor(QPlainTextEdit):
         # additional cursors, the main one is textCursor()
         self._cursors: list[QTextCursor] = []
         self._find_matches: list[QTextCursor] = []
-        self._folded_text: dict[int, str] = {}
         # what would open with a click, while Ctrl is down
         self._link: QTextCursor | None = None
         # handles keys before the editor, for example the completion list

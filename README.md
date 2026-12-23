@@ -8,6 +8,8 @@ coding.
 
 Whybricks is an independent project. It is not made or supported by the Pybricks team.
 
+![A robot on the field of RoboSports Double Tennis, with what its camera sees](assets/screenshot.png)
+
 ## Run
 
 Needs Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
@@ -155,12 +157,14 @@ hub, which can also fail in the ways that real ones do. It needs `dbus-daemon`.
 - `whybricks/ui`: Qt widgets. Colors are in `theme.py` and icons are drawn in `resources/icons.txt`.
 - `whybricks/resources/en.json`: all texts.
 
-To update the firmware or docs, change the versions in `scripts/fetch_assets.py` and
-`whybricks/constants.py`, then run `scripts/fetch_assets.py --update-lock`.
+To update the firmware or docs, change the versions in `scripts/fetch_assets.py`, and that of the firmware also in
+`whybricks/constants.py`. Then run `scripts/fetch_assets.py --update-lock`.
 
 ## Credits
 
-Images, docs, firmware and code completion come from [The Pybricks
-Authors](https://github.com/pybricks) (MIT). Many of the texts started out as the ones in
-its MIT-licensed source. Other licenses are listed in the app under *About → Licenses*. LEGO® is a trademark of the LEGO Group of companies which does not sponsor, authorize or endorse
-this app.
+Images, docs, firmware and code completion come from [The Pybricks Authors](https://github.com/pybricks) (MIT). They
+are downloaded and not part of this repository. Many of the texts started out as the ones in the MIT-licensed source of
+Pybricks Code, see [THIRD_PARTY.md](THIRD_PARTY.md). Other licenses are listed in the app under *About → Licenses*.
+
+LEGO® is a trademark of the LEGO Group of companies which does not sponsor, authorize or endorse this app. World Robot
+Olympiad is a trademark of the World Robot Olympiad Association Ltd., which has nothing to do with this app either.

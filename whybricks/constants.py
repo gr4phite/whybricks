@@ -1,3 +1,5 @@
+"""Names, places and links that are used in several places."""
+
 from pathlib import Path
 
 APP_NAME = "Whybricks"
@@ -6,12 +8,10 @@ APP_ID = "whybricks"
 RESOURCES = Path(__file__).parent / "resources"
 VENDOR = RESOURCES / "vendor"
 
-# version of the firmware and docs pinned in scripts/fetch_assets.py
+# version of the firmware pinned in scripts/fetch_assets.py
 FIRMWARE_VERSION = "4.1.3"
-DOCS_VERSION = "4.1.1"
 
 LEGO = "LEGO®"
-SPIKE = "LEGO® Education™ SPIKE™"
 MINDSTORMS = "LEGO® MINDSTORMS®"
 
 URL_WEBSITE = "https://pybricks.com"

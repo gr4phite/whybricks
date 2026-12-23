@@ -11,7 +11,6 @@ from whybricks.hub.usb import LEGO_VID, AccessDeniedError, ProductId
 logger = logging.getLogger(__name__)
 
 SYSTEM_COMMAND_REPLY = 0x01
-SYSTEM_REPLY = 0x03
 
 BEGIN_DOWNLOAD_WITH_ERASE = 0xF0
 DOWNLOAD_DATA = 0xF2

@@ -26,7 +26,7 @@ def color_256(index: int) -> str:
     if index < 232:
         index -= 16
         levels = (0, 95, 135, 175, 215, 255)
-        return "#%02x%02x%02x" % (levels[index // 36], levels[index // 6 % 6], levels[index % 6])
+        return f"#{levels[index // 36]:02x}{levels[index // 6 % 6]:02x}{levels[index % 6]:02x}"
     return "#" + f"{8 + (index - 232) * 10:02x}" * 3
 
 
@@ -242,7 +242,7 @@ class Screen:
                 if kind == 5 and values:
                     color = color_256(min(255, values.pop(0)))
                 elif kind == 2 and len(values) >= 3:
-                    color = "#%02x%02x%02x" % tuple(min(255, values.pop(0)) for _ in range(3))
+                    color = "#" + "".join(f"{min(255, values.pop(0)):02x}" for _ in range(3))
                 fg, bg = (color, bg) if value == 38 else (fg, color)
         self.style = (fg, bg, bold, underline, inverse)
 
