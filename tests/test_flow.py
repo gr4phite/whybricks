@@ -15,7 +15,7 @@ from tests.conftest import wait_until
 from tests.fake_bluez import forever
 from tests.test_app import connect, window  # noqa: F401
 from tests.test_tools import make_pdf, run, stop
-from whybricks import rules
+from whybricks import files, rules
 from whybricks.creations import find_creations
 from whybricks.hub.session import Runtime
 from whybricks.i18n import tr
@@ -385,3 +385,30 @@ def test_first_steps(window):
     assert window.field.isVisible()
     window.resize(640, 480)
     window.grab()
+
+
+def test_saving_while_something_reads_the_file(tmp_path, monkeypatch):
+    """Windows says no then, but only for a moment."""
+    left = [2]
+    commit = files.QSaveFile.commit
+
+    class Busy(files.QSaveFile):
+        def commit(self):
+            left[0] -= 1
+            if left[0] >= 0:
+                self.cancelWriting()
+            return commit(self)
+
+    monkeypatch.setattr(files, "QSaveFile", Busy)
+    monkeypatch.setattr(files, "SAVE_AGAIN", (0.01, 0.01))
+    storage = files.FileStorage(tmp_path)
+    storage.write("main.py", "x = 1")
+    assert (tmp_path / "main.py").read_text() == "x = 1"
+    left[0] = 5
+    with pytest.raises(OSError):
+        storage.write("main.py", "x = 2")
+    assert (tmp_path / "main.py").read_text() == "x = 1"
+    # trying again is not skipped
+    left[0] = 0
+    storage.write("main.py", "x = 2")
+    assert (tmp_path / "main.py").read_text() == "x = 2"

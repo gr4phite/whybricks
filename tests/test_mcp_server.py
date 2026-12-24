@@ -12,12 +12,23 @@ from mcp import Client, StdioServerParameters
 
 from tests.conftest import wait_until
 from tests.fake_bluez import forever
-from tests.test_tools import make_pdf
 from whybricks import rules
 from whybricks.mcp_server import Project, make_server
 from whybricks.robot import Robot, save_robots
 from whybricks.route import find_routes
 from whybricks.track import Pose
+
+# without the fonts of a computer. The table at the end is missing, but readers can do without.
+PDF = b"""%PDF-1.4
+1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj
+2 0 obj <</Type /Pages /Kids [3 0 R] /Count 1>> endobj
+3 0 obj <</Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents 4 0 R
+/Resources <</Font <</F <</Type /Font /Subtype /Type1 /BaseFont /Helvetica>> >> >> >> endobj
+4 0 obj <</Length 46>> stream
+BT /F 20 Tf 20 200 Td (These are rules) Tj ET
+endstream endobj
+trailer <</Root 1 0 R>>
+"""
 
 
 @pytest.fixture
@@ -75,7 +86,7 @@ def test_rules(ask, tmp_path, monkeypatch):
     assert not good and "not on this computer" in text
     folder = tmp_path / "wro" / "2026"
     folder.mkdir(parents=True)
-    (folder / f"{rules.RULES['tennis']}.pdf").write_bytes(make_pdf())
+    (folder / f"{rules.RULES['tennis']}.pdf").write_bytes(PDF)
     (folder / f"{rules.RULES['mission']}.pdf").write_bytes(b"%PDF broken")
     good, text = ask("search_rules", words="Rules")
     assert good and "Double Tennis rules 2026, page 1" in text

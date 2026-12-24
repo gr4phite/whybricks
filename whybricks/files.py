@@ -3,6 +3,8 @@
 import hashlib
 import logging
 import os
+import sys
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QFileSystemWatcher, QLockFile, QObject, QSaveFile, QStandardPaths, QTimer, Signal
@@ -15,6 +17,8 @@ logger = logging.getLogger(__name__)
 
 # opening a very large folder by accident should not freeze the app
 MAX_FILES = 2000
+# Windows doesn't replace a file while something else reads it, such as a virus scanner. In seconds.
+SAVE_AGAIN = (0.02, 0.05, 0.1, 0.2, 0.3) if sys.platform == "win32" else ()
 SKIPPED_FOLDERS = {"__pycache__", "node_modules", "site-packages"}
 
 
@@ -130,13 +134,19 @@ class FileStorage(QObject):
         digest = _digest(data)
         if self._known.get(name) == digest and self.path(name).exists():
             return
-        file = QSaveFile(str(self.path(name)))
-        if not file.open(QSaveFile.OpenModeFlag.WriteOnly):
-            raise OSError(file.errorString())
-        file.write(data)
+        path = self.path(name)
+        for wait in (*SAVE_AGAIN, None):
+            file = QSaveFile(str(path))
+            if (
+                file.open(QSaveFile.OpenModeFlag.WriteOnly)
+                and file.write(data) == len(data)
+                and file.commit()
+            ):
+                break
+            if wait is None:
+                raise OSError(file.errorString())
+            time.sleep(wait)
         self._known[name] = digest
-        if not file.commit():
-            raise OSError(file.errorString())
         self._refresh()
         self.saved.emit()
 
