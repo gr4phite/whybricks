@@ -22,11 +22,9 @@ jobs:
           # an older system, because the result only works on this version or newer
           - { os: ubuntu-22.04, name: linux-x86_64 }
           - { os: windows-2025, name: windows-x86_64 }
-          - { os: macos-15, name: macos-arm64 }
+          # also for Apple silicon, with Rosetta. GitHub rarely has a free runner of that kind.
           - { os: macos-15-intel, name: macos-x86_64 }
     runs-on: ${{ matrix.os }}
-    # there is not always a free runner of this kind, and the others are still useful
-    continue-on-error: ${{ matrix.name == 'macos-arm64' }}
     timeout-minutes: 40
     permissions:
       contents: read
