@@ -45,6 +45,9 @@ files in Pybricks Code and carry on.
 > This is a hobby project, and not the official app. That one is [Pybricks Code](https://code.pybricks.com). The Pybricks
 > team didn't make this one, WRO didn't bless it, and LEGO has no idea it exists.
 
+**New here?** [How to use Whybricks](whybricks/resources/guide.md) goes through everything step by step: graphs, the field,
+tuning, routes. It's also in the app, under *Documentation*.
+
 ## The field
 
 It's the button that looks like a tennis court. Double Tennis is drawn to the sizes in the rulebook, and the RoboMission
@@ -215,7 +218,9 @@ lie to you.
 - **Bluetooth channel scanner:** which channels the other teams are already on.
 - **Hub check:** battery, buttons, and how much the gyro drifts while doing nothing.
 
-Next to it are *Pixel art* and *Melody*, for the 5×5 display and the speaker. Worth zero points. Do it anyway.
+Next to it are *Pixel art* and *Melody*, for the 5×5 display and the speaker. Pixel art also opens videos, and turns them
+into code that plays on the hub. That's 25 pixels with 101 levels of brightness, at 10 frames per second. Worth zero points.
+Do it anyway.
 
 ## Projects and git
 
@@ -234,6 +239,35 @@ settings. Merge conflicts are between you and your teammates.
 A repository can bring its own commands along, and `git` would run them. If Whybricks finds any, it shows them and does
 nothing with `git` until you say that you trust the project.
 
+## AI assistants
+
+There is an [MCP](https://modelcontextprotocol.io) server, so that your assistant can check a program, read the Pybricks
+documentation and the WRO rules instead of making them up, plan a route, and run a program on the hub to see what it
+prints. For Claude Code, go to the folder of your robot's programs and run:
+
+```sh
+claude mcp add whybricks -- uv run --project /path/to/whybricks --extra mcp whybricks-mcp
+```
+
+For others, this usually goes in a file with their settings:
+
+```json
+{
+  "mcpServers": {
+    "whybricks": {
+      "command": "uv",
+      "args": ["run", "--project", "/path/to/whybricks", "--extra", "mcp", "whybricks-mcp", "/path/to/your/programs"]
+    }
+  }
+}
+```
+
+- `/path/to/whybricks` is where you cloned this. The downloads don't have the server.
+- It really drives the robot. The program stops when its time is up, or when the assistant goes away, but the edge of the
+  table comes sooner. Put the robot on the floor.
+- Only one can use the hub, so disconnect it in the app first.
+- WRO has rules about who writes the program. Read them. There's a tool for that.
+
 ## Hubs
 
 | | Bluetooth | USB | Install Pybricks | Restore LEGO firmware |
@@ -243,6 +277,9 @@ nothing with `git` until you say that you trust the project.
 | EV3 | – | yes | USB | USB |
 
 On Linux, USB needs access rules. The app offers to install them.
+
+If the robot drives out of reach, the app connects again. If the hub goes silent, the app notices within half a minute. And
+if the app crashes or freezes, it lets go of the hub, so nobody has to turn it off and on to get it back.
 
 Won't connect? `uv run whybricks --debug` prints everything, including things nobody should have to read. Put that in the
 issue.
@@ -269,8 +306,11 @@ The simulated hub is very well behaved. If yours isn't, that's a bug report wort
 | `whybricks/telemetry.py` | Finds the numbers in what programs print |
 | `whybricks/creations.py` | Pixel art and melodies as code |
 | `whybricks/files.py`, `git.py` | The open project |
+| `whybricks/mcp_server.py` | The server for AI assistants |
 | `whybricks/ui` | Qt widgets. Colors are in `theme.py`. The icons are drawn by hand, in a text file |
-| `whybricks/resources/en.json` | Every text in the app |
+| `whybricks/resources/en.json`, `guide.md` | Every text in the app, and the guide |
+
+[AGENTS.md](AGENTS.md) has the rest: how things work, how to test them, and what went wrong before.
 
 New firmware or docs: change the versions in `scripts/fetch_assets.py`, and the one of the firmware also in
 `whybricks/constants.py`. Then run `scripts/fetch_assets.py --update-lock`.
@@ -286,6 +326,8 @@ None of this would exist without [The Pybricks Authors](https://github.com/pybri
 docs, firmware and code completion are theirs (MIT), and get downloaded instead of living in this repository. Many of the
 texts started out as the ones in Pybricks Code, see [THIRD_PARTY.md](THIRD_PARTY.md). The other licenses are in the app,
 under *About → Licenses*.
+
+Thanks to [Miu-exe](https://github.com/Miu-exe) for testing.
 
 LEGO® is a trademark of the LEGO Group of companies which does not sponsor, authorize or endorse this app. World Robot
 Olympiad is a trademark of the World Robot Olympiad Association Ltd., which has nothing to do with this app either.
