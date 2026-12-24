@@ -47,7 +47,7 @@ from whybricks.ui import sounds
 from whybricks.ui.paint import paints
 from whybricks.ui.route_panel import DIALOG_MARGIN, RouteDialog, RoutePanel
 from whybricks.ui.theme import ON_ORANGE, ORANGE, RED, alpha, icon, theme
-from whybricks.ui.widgets import DropButton, IconButton, label, new_menu, scrollable
+from whybricks.ui.widgets import GUIDE_LINK, DropButton, IconButton, guide_link, label, new_menu, scrollable
 from whybricks.ui.wro_dialogs import (
     ChecklistDialog,
     MissionScoreDialog,
@@ -92,7 +92,7 @@ SNAP_DISTANCE = 40
 SNAP_TO_WALL = 15
 # the buttons that float above this, with some space
 FLOATING_HEIGHT = 54
-INFO_HEIGHT = 76
+INFO_HEIGHT = 104
 BALL_ORANGE = "#ffa024"
 BALL_PURPLE = "#8b3fc7"
 TRAIL = "#d6246e"
@@ -976,6 +976,8 @@ class Field(QWidget):
     stop_wanted = Signal()
     failed = Signal(str, Exception)
     rules_wanted = Signal(str)
+    # a section of it
+    guide_wanted = Signal(str)
     camera_wanted = Signal()
     # the name and the pseudo code of a route, to put it in the program
     route_wanted = Signal(str, object)
@@ -1048,7 +1050,7 @@ class Field(QWidget):
         self._draw_button = IconButton("dice", "", self.draw)
         self._info = label("", "muted", rich=True)
         self._info.setContentsMargins(6, 0, 6, 0)
-        self._info.linkActivated.connect(lambda _: self._retry())
+        self._info.linkActivated.connect(self._open_link)
         self._readout = label("", "muted")
         self._readout.setFixedHeight(20)
         self._readout.setContentsMargins(6, 0, 6, 0)
@@ -1204,6 +1206,12 @@ class Field(QWidget):
             self.map.set_background(future.result())
         self._update_info()
 
+    def _open_link(self, link: str) -> None:
+        if link.startswith(GUIDE_LINK):
+            self.guide_wanted.emit(link.removeprefix(GUIDE_LINK))
+        else:
+            self._retry()
+
     def choose_mat(self) -> None:
         folder = self._settings.value("files/importFolder", str(Path.home()))
         file_types = "Pictures and PDF Files (*.png *.jpg *.jpeg *.webp *.pdf)"
@@ -1355,7 +1363,8 @@ class Field(QWidget):
         elif ROBOT in self.track.paths or self.map.route is not None:
             text = ""
         else:
-            text = f'{tr("field.empty")}<br><code>print("x:", x, "y:", y, "heading:", heading)</code>'
+            code = '<code>print("x:", x, "y:", y, "heading:", heading)</code>'
+            text = f"{tr('field.empty')}<br>{code}<br>{guide_link('see-the-robot-on-the-field')}"
         if text != self._info.text():
             self._info.setText(text)
             self._fit_info()

@@ -12,7 +12,7 @@ from whybricks.i18n import tr
 from whybricks.telemetry import Telemetry
 from whybricks.ui.paint import paints
 from whybricks.ui.theme import alpha, theme
-from whybricks.ui.widgets import IconButton, clear_layout, scrollable
+from whybricks.ui.widgets import GUIDE_LINK, IconButton, clear_layout, guide_link, label, scrollable
 
 # more lines than there are colors would look alike
 MAX_LINES = 8
@@ -211,13 +211,6 @@ class Plot(QWidget):
         names = [n for n in self.names() if n not in self.hidden]
         area = self._area()
         if not self._telemetry.rows:
-            painter.setPen(QColor(c.muted))
-            text = f'{tr("graph.empty")}\n\nprint("speed:", 250, "angle:", 90)'
-            painter.drawText(
-                self.rect().adjusted(20, 0, -20, 0),
-                Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
-                text,
-            )
             return
         if area.width() < 20 or area.height() < 10:
             return
@@ -307,6 +300,8 @@ class Plot(QWidget):
 
 class Graph(QWidget):
     save_wanted = Signal()
+    # a section of it
+    guide_wanted = Signal(str)
 
     def __init__(self, telemetry: Telemetry):
         super().__init__()
@@ -317,6 +312,15 @@ class Graph(QWidget):
 
         self.plot = Plot(telemetry)
         self.plot.hovered.connect(self._update_values)
+        code = '<code>print("speed:", 250, "angle:", 90)</code>'
+        self._empty = label(
+            f"{tr('graph.empty')}<br>{code}<br>{guide_link('see-numbers-as-a-graph')}",
+            "muted",
+            rich=True,
+        )
+        self._empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty.linkActivated.connect(lambda link: self.guide_wanted.emit(link.removeprefix(GUIDE_LINK)))
+        QVBoxLayout(self.plot).addWidget(self._empty)
         self._separate = IconButton("graph-separate", tr("graph.separate"), self._toggle_separate)
         self._save = IconButton("import", tr("graph.save"), self.save_wanted.emit)
         self._clear = IconButton("trash", tr("graph.clear"), telemetry.clear)
@@ -368,6 +372,7 @@ class Graph(QWidget):
             self._legend.addStretch()
         if not self._telemetry.rows:
             self.plot.reset()
+        self._empty.setVisible(not self._telemetry.rows)
         self._separate.set_state(len(names) > 1)
         for b in (self._save, self._clear):
             b.set_state(bool(names))

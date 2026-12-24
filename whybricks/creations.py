@@ -5,6 +5,7 @@ and can be edited again later.
 """
 
 import ast
+import json
 import re
 from dataclasses import dataclass, replace
 from functools import cache
@@ -16,6 +17,10 @@ from whybricks.python.modules import CODE_ERRORS
 SIZE = 5
 FULL = 100
 INTERVAL = 250
+# in one animation, because the firmware counts them with one byte
+MAX_FRAMES = 255
+# with more, each frame gets only one line
+MAX_TALL_FRAMES = 8
 TEMPO = 120
 
 # a tune is made of sixteenth notes
@@ -240,6 +245,10 @@ def write_code(name: str, creation: Picture | Tune, is_matrix: bool = False) -> 
         return f"{name} = " + "\n".join(write_frame(creation.frames[0], ""))
     lines = []
     for frame in creation.frames:
+        if len(creation.frames) > MAX_TALL_FRAMES:
+            code = json.dumps(frame)
+            lines.append(f"    Matrix({code})," if is_matrix else f"    {code},")
+            continue
         lines += write_frame(frame, "    ")
         lines[-1] += ","
     return "\n".join([f"{name} = [", *lines, "]"])

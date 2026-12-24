@@ -414,6 +414,9 @@ class MainWindow(QWidget):
         self.editor_panel.changed_externally.connect(self._show_external_change)
         self.docs.update_failed.connect(lambda: self.show_text(tr("docs.wro.failed"), "warning", "rules"))
         self.editor_panel.docs_wanted.connect(self._show_docs)
+        for panel in (self.graph, self.field, self.parameters_panel):
+            panel.guide_wanted.connect(self._show_guide)
+        self.settings_panel.guide_wanted.connect(lambda: self._show_guide(""))
         self.editor_panel.no_definition.connect(
             lambda name: self.show_text(tr("editor.noDefinition", name=name), key="definition")
         )
@@ -760,6 +763,11 @@ class MainWindow(QWidget):
         if self.docs.isHidden():
             self._toggle_view(self.docs, self._outer)
 
+    def _show_guide(self, section: str) -> None:
+        self.docs.open_guide(section)
+        if self.docs.isHidden():
+            self._toggle_view(self.docs, self._outer)
+
     def _show_rules(self, name: str) -> None:
         self.docs.open_rules(name)
         if self.docs.isHidden():
@@ -791,7 +799,7 @@ class MainWindow(QWidget):
                 self.show_text(tr("creation.failed"), "danger", "creation")
                 return
             existing = {n: f for n, f in found.items() if isinstance(f.creation, Picture) == is_picture}
-        dialog = kind(self, existing, bool(name), used)
+        dialog = kind(self, self._settings, existing, bool(name), used)
         line = self.editor_panel.editor.textCursor().blockNumber() + 1
         for old, place in existing.items():
             if place.first_line <= line <= place.last_line:

@@ -1,11 +1,22 @@
 """The parts of the main window around the editor."""
 
 import math
+import re
 from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QMimeData, QModelIndex, QRectF, QSettings, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QActionGroup, QColor, QDrag, QImage, QPainter
+from PySide6.QtGui import (
+    QActionGroup,
+    QColor,
+    QDrag,
+    QImage,
+    QPainter,
+    QTextBlockFormat,
+    QTextCharFormat,
+    QTextCursor,
+    QTextFormat,
+)
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -17,7 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from whybricks import rules
-from whybricks.constants import LEGO, URL_COMMUNITY, URL_LEARN, URL_WRO_QUESTIONS, VENDOR
+from whybricks.constants import LEGO, RESOURCES, URL_COMMUNITY, URL_LEARN, URL_WRO_QUESTIONS, VENDOR
 from whybricks.files import FileStorage
 from whybricks.hub.runner import AsyncRunner, UiCaller
 from whybricks.hub.session import HubSession, Link
@@ -28,6 +39,7 @@ from whybricks.ui.paint import paints
 from whybricks.ui.theme import GREEN, ON_ORANGE, RED, icon, icon_pixmap, paint_icon, theme
 from whybricks.ui.widgets import (
     Divider,
+    DocsBrowser,
     DropButton,
     IconButton,
     MenuButton,
@@ -317,6 +329,7 @@ class Settings(QWidget):
     desktop_wanted = Signal()
     picture_wanted = Signal()
     tune_wanted = Signal()
+    guide_wanted = Signal()
     programs_wanted = Signal()
     # if mistakes and names of parameters are shown
     editor_changed = Signal(bool, bool)
@@ -369,6 +382,7 @@ class Settings(QWidget):
         layout.addWidget(label(help_text, "help"))
 
         group(tr("settings.help.title"))
+        layout.addWidget(MenuButton("manual", tr("docs.guide"), self.guide_wanted.emit))
         for icon_name, key, url in (
             ("lightbulb", "learn", URL_LEARN),
             ("chat", "discuss", URL_COMMUNITY),
@@ -575,8 +589,68 @@ class Welcome(QWidget):
         paint_icon(painter, "logo", QRectF(-size / 2, -size / 2, size, size), theme.colors.logo)
 
 
+GUIDE = RESOURCES / "guide.md"
+
+
+class GuideView(DocsBrowser):
+    """How to use the app. The same file is on GitHub, and links to a section work in both."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("guide")
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.document().setDocumentMargin(16)
+        self.setMarkdown(GUIDE.read_text("utf-8"))
+        self._style()
+        theme.changed.connect(self._style)
+
+    def _style(self) -> None:
+        """Markdown says what things are, but not how much space they need."""
+        block = self.document().begin()
+        while block.isValid():
+            old, cursor = block.blockFormat(), QTextCursor(block)
+            is_code = old.hasProperty(QTextFormat.Property.BlockCodeFence)
+            form = QTextBlockFormat()
+            if level := old.headingLevel():
+                size = QTextCharFormat()
+                size.setProperty(QTextFormat.Property.FontPixelSize, 22 if level == 1 else 17)
+                cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+                cursor.mergeCharFormat(size)
+                form.setTopMargin(0 if level == 1 else 24)
+                form.setBottomMargin(8)
+            elif is_code:
+                form.setBackground(QColor(theme.colors.hover))
+                # narrow panels would cut it off
+                form.setNonBreakableLines(False)
+                is_last = not block.next().blockFormat().hasProperty(QTextFormat.Property.BlockCodeFence)
+                form.setBottomMargin(10 if is_last else 0)
+            elif not cursor.currentTable():
+                form.setTopMargin(0)
+                form.setBottomMargin(4 if block.textList() else 8)
+            cursor.mergeBlockFormat(form)
+            block = block.next()
+
+    def open_link(self, url: QUrl) -> None:
+        if url.toString().startswith("#"):
+            self.show_section(url.fragment())
+        else:
+            super().open_link(url)
+
+    def show_section(self, name: str) -> None:
+        """The name is made of the heading, in the way that GitHub does it."""
+        block = self.document().begin()
+        while block.isValid():
+            words = re.sub(r"[^\w\s-]", "", block.text().lower()).replace(" ", "-")
+            if block.blockFormat().headingLevel() and words == name:
+                top = self.document().documentLayout().blockBoundingRect(block).top()
+                self.verticalScrollBar().setValue(round(top) - 8)
+                return
+            block = block.next()
+
+
 class Docs(QFrame):
-    """The documentation and the WRO rules. Each is loaded when it is shown for the first time."""
+    """The guide, the documentation and the WRO rules. Each is loaded when it is shown for the first time."""
 
     # the rules that are here are still good
     update_failed = Signal()
@@ -588,6 +662,8 @@ class Docs(QFrame):
         self.setObjectName("docs")
         self._view = None
         self._rules = None
+        self._guide: GuideView | None = None
+        self._is_guide_wanted = False
         self._page_wanted = "index.html"
         # which rules to show, or nothing for the documentation
         self._rules_wanted = ""
@@ -624,18 +700,25 @@ class Docs(QFrame):
         if self._rules_wanted:
             self._load_rules()
             return
-        if self._view is None:
+        if self._is_guide_wanted:
+            self._load_guide()
+        elif self._view is None:
             self._load()
         self._update()
 
     def _update(self, message: str = "") -> None:
         name = self._rules_wanted
-        self._choice.setText(tr(f"docs.wro.{name}" if name else "docs.pybricks"))
+        is_guide = self._is_guide_wanted
+        self._choice.setText(
+            tr(f"docs.wro.{name}" if name else "docs.guide" if is_guide else "docs.pybricks")
+        )
         self._message.setText(message)
         self._message.setVisible(bool(message))
-        self._search.setVisible(bool(name) and not message)
+        self._search.setVisible((bool(name) or is_guide) and not message)
         if self._view:
-            self._view.setVisible(not name and not message)
+            self._view.setVisible(not name and not is_guide and not message)
+        if self._guide:
+            self._guide.setVisible(is_guide and not message)
         if self._rules:
             self._rules.setVisible(bool(name) and not message)
 
@@ -651,10 +734,15 @@ class Docs(QFrame):
         def add(name: str, text: str) -> None:
             action = menu.addAction(text)
             action.setCheckable(True)
-            action.setChecked(name == self._rules_wanted)
+            action.setChecked(name == self._rules_wanted and not self._is_guide_wanted)
             group.addAction(action)
             action.triggered.connect(lambda: self.open_rules(name))
 
+        guide = menu.addAction(tr("docs.guide"))
+        guide.setCheckable(True)
+        guide.setChecked(self._is_guide_wanted)
+        group.addAction(guide)
+        guide.triggered.connect(lambda: self.open_guide())
         add("", tr("docs.pybricks"))
         season = rules.season()
         menu.addSeparator()
@@ -674,8 +762,34 @@ class Docs(QFrame):
 
     def open_rules(self, name: str) -> None:
         self._rules_wanted = name
+        self._is_guide_wanted = False
         self._update()
         self._show_wanted()
+
+    # guide
+
+    def open_guide(self, section: str = "") -> None:
+        self._rules_wanted = ""
+        self._is_guide_wanted = True
+        self._load_guide()
+        self._update()
+        if section:
+            # it knows its size only after it was shown
+            QTimer.singleShot(0, self._guide, lambda: self._guide.show_section(section))
+
+    def _load_guide(self) -> None:
+        if self._guide is None:
+            self._guide = GuideView()
+            self._guide.setAccessibleName(tr("docs.guide"))
+            self._layout.addWidget(self._guide, 1)
+
+    def _find_in_guide(self) -> None:
+        text = self._search.text()
+        if self._guide.find(text):
+            return
+        # from the top again
+        self._guide.moveCursor(QTextCursor.MoveOperation.Start)
+        self._mark_search(bool(text) and not self._guide.find(text))
 
     # rules
 
@@ -724,7 +838,9 @@ class Docs(QFrame):
 
     def _did_download(self, error: Exception | None) -> None:
         self._busy = False
-        self._shown_rules = None
+        if not error:
+            # the same file can have something new in it
+            self._shown_rules = None
         if not self._rules_wanted:
             return
         has_old = bool(rules.find(rules.RULES[self._rules_wanted]))
@@ -747,6 +863,10 @@ class Docs(QFrame):
         self._result = -1
 
     def _find_next(self) -> None:
+        if self._is_guide_wanted:
+            self._mark_search(False)
+            self._find_in_guide()
+            return
         count = self._results.rowCount(QModelIndex())
         self._mark_search(not count and bool(self._search.text()))
         if count:
@@ -790,7 +910,7 @@ class Docs(QFrame):
     def open(self, page: str) -> None:
         """Shows a page, which can be something like tools/index.html#name."""
         self._page_wanted = page
-        if self._rules_wanted:
+        if self._rules_wanted or self._is_guide_wanted:
             self.open_rules("")
         if self._view:
             path, _, anchor = page.partition("#")

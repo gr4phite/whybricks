@@ -5,16 +5,18 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRectF, QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QMenu, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLineEdit, QMenu, QScrollArea, QVBoxLayout, QWidget
 
 from whybricks.creations import (
     EMPTY,
     EXAMPLE_TUNES,
     FULL,
     KEYS,
+    MAX_FRAMES,
     SIZE,
     STEPS,
     Found,
@@ -27,10 +29,11 @@ from whybricks.creations import (
     free_name,
     key_name,
 )
-from whybricks.i18n import tr
+from whybricks.i18n import percent, tr
 from whybricks.ui.paint import paints
 from whybricks.ui.sounds import TunePlayer
 from whybricks.ui.theme import ON_ORANGE, ORANGE, alpha, theme
+from whybricks.ui.video import VideoReader
 from whybricks.ui.widgets import Dialog, DropButton, IconButton, button, label, new_menu
 from whybricks.ui.wro_dialogs import number_field
 
@@ -38,6 +41,7 @@ LEVELS = (0, 25, 50, 75, 100)
 CELL = 48
 LIGHT = "#ffd27a"
 OFF = "#2b2b2b"
+VIDEO_TYPES = "Videos (*.mp4 *.mov *.mkv *.webm *.avi *.m4v *.gif)"
 
 
 def light_color(level: int) -> QColor:
@@ -196,7 +200,9 @@ class FrameStrip(QWidget):
     @paints
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
-        for i, frame in enumerate(self.frames):
+        # a video has a lot of them, and most are not visible
+        first, last = event.rect().left() // 48, event.rect().right() // 48
+        for i, frame in enumerate(self.frames[first : last + 1], first):
             area = QRectF(i * 48 + 4, 4, 40, 40)
             paint_frame(painter, area, frame)
             if i == self.current:
@@ -217,11 +223,13 @@ class CreationDialog(Dialog):
         title: str,
         icon_name: str,
         width: int,
+        settings: QSettings,
         existing: dict[str, Found],
         has_program: bool = True,
         used: frozenset[str] = frozenset(),
     ):
         super().__init__(window, title, icon_name, width)
+        self._settings = settings
         self._existing = existing
         self._has_program = has_program
         # names that stand for something else in the program
@@ -317,11 +325,12 @@ class PictureDialog(CreationDialog):
     def __init__(
         self,
         window: QWidget,
+        settings: QSettings,
         existing: dict[str, Found],
         has_program: bool = True,
         used: frozenset[str] = frozenset(),
     ):
-        super().__init__(window, tr("picture.title"), "picture", 440, existing, has_program, used)
+        super().__init__(window, tr("picture.title"), "picture", 440, settings, existing, has_program, used)
         self._frames = [EMPTY]
         self._current = 0
         self._grid = LightGrid()
@@ -371,8 +380,13 @@ class PictureDialog(CreationDialog):
         for widget in (self._add_button, self._remove_button, self._play_button, self._interval):
             row.addWidget(widget)
         self.body.addLayout(row)
+        self._note = label("", "help")
+        self._note.hide()
+        self.body.addWidget(self._note)
         self._timer = QTimer(self, interval=250)
         self._timer.timeout.connect(self._show_next)
+        self._reader: VideoReader | None = None
+        self.finished.connect(lambda _: self._reader and self._reader.stop())
         self._add_end("PICTURE")
         self._show(0)
 
@@ -388,6 +402,46 @@ class PictureDialog(CreationDialog):
     def _examples(self) -> dict[str, Callable[[], Picture]]:
         return {name: lambda p=picture: p for name, picture in built_in_icons().items()}
 
+    # videos
+
+    def make_menu(self) -> QMenu:
+        menu = super().make_menu()
+        menu.addAction(tr("picture.video")).triggered.connect(self._choose_video)
+        return menu
+
+    def _choose_video(self) -> None:
+        folder = self._settings.value("files/importFolder", str(Path.home()))
+        path, _ = QFileDialog.getOpenFileName(self, "", folder, VIDEO_TYPES)
+        if path:
+            self._settings.setValue("files/importFolder", str(Path(path).parent))
+            self.read_video(Path(path))
+
+    def read_video(self, path: Path) -> None:
+        if self._reader:
+            self._reader.stop()
+        self._reader = reader = VideoReader(path, self)
+        self._note.show()
+        self._note.setText(tr("picture.video.reading", percent=percent(0)))
+        reader.progress.connect(
+            lambda share: self._note.setText(tr("picture.video.reading", percent=percent(share)))
+        )
+        reader.done.connect(self._show_video)
+        reader.failed.connect(lambda: self._note.setText(tr("picture.video.failed")))
+
+    def _show_video(self, video: Picture, is_cut: bool) -> None:
+        self._note.setVisible(is_cut)
+        seconds = len(video.frames) * video.interval // 1000
+        self._note.setText(tr("picture.video.cut", seconds=seconds))
+        if not self.confirm_discard():
+            self._note.hide()
+            return
+        self._saved = self.creation
+        self.open_creation(video, free_name("VIDEO", self._used | self._existing.keys()))
+        # it took a while to make, so ask before it is gone
+        self._saved = None
+        if len(video.frames) > 1 and not self._timer.isActive():
+            self._toggle_play()
+
     # frames
 
     def _show(self, index: int) -> None:
@@ -398,6 +452,7 @@ class PictureDialog(CreationDialog):
         self._area.ensureVisible(48 * index + 24, 0, 30, 0)
         several = len(self._frames) > 1
         self._remove_button.setEnabled(several)
+        self._add_button.setEnabled(len(self._frames) < MAX_FRAMES)
         self._play_button.setEnabled(several)
         self._interval.setEnabled(several)
         if not several and self._timer.isActive():
@@ -551,11 +606,12 @@ class TuneDialog(CreationDialog):
     def __init__(
         self,
         window: QWidget,
+        settings: QSettings,
         existing: dict[str, Found],
         has_program: bool = True,
         used: frozenset[str] = frozenset(),
     ):
-        super().__init__(window, tr("tune.title"), "music", 760, existing, has_program, used)
+        super().__init__(window, tr("tune.title"), "music", 760, settings, existing, has_program, used)
         self._player = TunePlayer()
         self._grid = NoteGrid()
         self._grid.heard.connect(lambda note: self._player.play(Tune((note,))))

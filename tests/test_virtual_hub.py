@@ -14,6 +14,7 @@ import time
 
 import pytest
 
+from tests.test_guide import PROGRAMS
 from whybricks.constants import RESOURCES
 from whybricks.creations import Picture, example_tune, write_code
 from whybricks.python.modules import compile_multi_mpy
@@ -176,6 +177,15 @@ def test_route(run, app, is_compass, facing, heading):
     assert math.dist((end.x, end.y), (700, 600)) < 15
     assert (end.heading - frame.heading) % 360 == pytest.approx(45, abs=3)
     assert start.heading == facing
+
+
+def test_program_in_the_guide(run, app):
+    """What people copy first really makes a graph."""
+    (program,) = (code for code in PROGRAMS if "DriveBase(" in code)
+    telemetry = Telemetry()
+    telemetry.write(run({"main.py": program}), 0)
+    assert set(telemetry.series) == {"left", "right"}
+    assert max(telemetry.series["left"][1]) > 100 and len(telemetry.rows) > 20
 
 
 def test_melody_is_valid(run):

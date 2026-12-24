@@ -64,6 +64,9 @@ def new_menu(parent: QWidget) -> QMenu:
     return menu
 
 
+GUIDE_LINK = "guide#"
+
+
 def plain(text: str) -> str:
     """For tooltips, which show HTML as soon as the text looks like it. Names of files can look like it."""
     return f"<p>{escape(text)}</p>" if "<" in text else text
@@ -81,6 +84,11 @@ def label(text: str, role: str = "", wrap: bool = True, rich: bool = False) -> Q
     if role:
         result.setProperty("role", role)
     return result
+
+
+def guide_link(section: str) -> str:
+    """For rich labels, which send it to the main window."""
+    return f'<a href="{GUIDE_LINK}{section}">{escape(tr("docs.guide.more"))}</a>'
 
 
 def button(text: str, on_click: Callable[[], None] | None = None, kind: str = "") -> QPushButton:
@@ -106,7 +114,10 @@ class DocsBrowser(QTextBrowser):
     def __init__(self) -> None:
         super().__init__()
         self.setOpenLinks(False)
-        self.anchorClicked.connect(lambda url: open_url(url.toString()))
+        self.anchorClicked.connect(self.open_link)
+
+    def open_link(self, url: QUrl) -> None:
+        open_url(url.toString())
 
     def loadResource(self, kind: int, name: QUrl) -> None:
         """Pictures could be on another computer, which would then know about it."""

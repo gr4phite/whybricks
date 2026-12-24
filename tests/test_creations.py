@@ -1,9 +1,11 @@
 import pytest
+from PySide6.QtGui import QColor, QImage
 
 from whybricks.constants import VENDOR
 from whybricks.creations import (
     EMPTY,
     EXAMPLE_TUNES,
+    MAX_FRAMES,
     Note,
     Picture,
     Tune,
@@ -18,6 +20,7 @@ from whybricks.creations import (
 )
 from whybricks.python.modules import compile_mpy
 from whybricks.ui.sounds import RATE, make_tune
+from whybricks.ui.video import make_frames, shrink
 
 DOT = (*EMPTY[:2], (0, 0, 50, 0, 0), *EMPTY[3:])
 
@@ -60,6 +63,31 @@ def test_put_in_program():
     assert find_creations(text)["DOT"].creation == Picture((DOT, EMPTY), 80)
     with pytest.raises(SyntaxError):
         put_in_program("a b", "DOT", Picture())
+
+
+def test_long_animations_are_short_code():
+    frames = tuple(((i % 101,) * 5,) * 5 for i in range(MAX_FRAMES))
+    code = write_code("VIDEO", Picture(frames, 100))
+    assert len(code.split("\n")) == MAX_FRAMES + 2
+    assert find_creations(code)["VIDEO"].creation.frames == frames
+    text = "from pybricks.parameters import Matrix\n" + write_code("VIDEO", Picture(frames, 100), True)
+    assert find_creations(text)["VIDEO"].is_matrix
+    assert compile_mpy("test.py", write_test(Picture(frames, 100), "PrimeHub"))
+
+
+def test_brightness_of_a_video():
+    # the whole range gets used, with everything in between
+    (frame,) = make_frames([[100, 125, 150, 175, 200] * 5])
+    assert frame == ((0, 25, 50, 75, 100),) * 5
+    # noise in a dark picture stays dark
+    assert make_frames([[3, 5] * 12 + [3]])[0][0] == (1, 2, 1, 2, 1)
+    # the middle of a wide picture
+    image = QImage(300, 100, QImage.Format.Format_RGB32)
+    image.fill(0)
+    for x in range(100, 200):
+        for y in range(100):
+            image.setPixelColor(x, y, QColor(200, 200, 200))
+    assert set(shrink(image)) == {200}
 
 
 def test_matrix_stays_matrix():

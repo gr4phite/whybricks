@@ -3,6 +3,7 @@
 # ruff: noqa: F811
 
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt, QTimer
@@ -132,6 +133,49 @@ def test_melody_without_a_program(window):
     with steps(window, compose):
         window.make_creation(TuneDialog)
     assert QApplication.clipboard().text().startswith("MELODY = [")
+
+
+def test_video(window, monkeypatch, tmp_path):
+    open_program(window, "")
+    video = Path(__file__).with_name("video.avi")
+    broken = tmp_path / "broken.mp4"
+    broken.write_text("not a video")
+
+    def read(dialog):
+        dialog.read_video(broken)
+        wait_until(lambda: dialog._note.text() == tr("picture.video.failed"))
+        # another one while the first is not done
+        dialog.read_video(video)
+        dialog.read_video(video)
+        wait_until(lambda: len(dialog._frames) > 1, 20)
+        assert dialog._timer.isActive() and dialog.has_changes and dialog._note.isHidden()
+        # it can be changed like any other picture
+        dialog._remove_frame()
+        dialog._finish()
+
+    # reading takes longer than the other steps
+    QTimer.singleShot(30, window, lambda: read(window.findChildren(PictureDialog)[0]))
+    window.make_creation(PictureDialog)
+    video = find_creations(window.editor_panel.text)["VIDEO"].creation
+    # 1.5 seconds. Slow computers can miss the last pictures.
+    assert 8 <= len(video.frames) <= 14
+    levels = {level for frame in video.frames for row in frame for level in row}
+    assert len(levels) > 20 and min(levels) < 5 and max(levels) == 100
+
+
+def test_long_video(window, monkeypatch):
+    monkeypatch.setattr("whybricks.ui.video.MAX_FRAMES", 5)
+    open_program(window, "")
+
+    def read(dialog):
+        dialog.read_video(Path(__file__).with_name("video.avi"))
+        wait_until(lambda: len(dialog._frames) > 1, 20)
+        assert len(dialog._frames) == 5 and "first" in dialog._note.text()
+        dialog.close_now()
+
+    QTimer.singleShot(30, window, lambda: read(window.findChildren(PictureDialog)[0]))
+    window.make_creation(PictureDialog)
+    assert not window.editor_panel.text
 
 
 def test_creation_in_a_program_with_a_mistake(window):

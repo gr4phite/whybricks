@@ -5,7 +5,17 @@ from dataclasses import dataclass
 from functools import cache
 
 from PySide6.QtCore import QObject, QRectF, QSettings, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPainterPath, QPixmap, QTransform
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontDatabase,
+    QIcon,
+    QPainter,
+    QPainterPath,
+    QPalette,
+    QPixmap,
+    QTransform,
+)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
 
@@ -154,7 +164,12 @@ class Theme(QObject):
         self.changed.emit()
 
     def apply(self) -> None:
-        QApplication.instance().setStyleSheet(style_sheet(self.colors))
+        app = QApplication.instance()
+        # style sheets can't change links
+        palette = app.palette()
+        palette.setColor(QPalette.ColorRole.Link, QColor(self.colors.active))
+        app.setPalette(palette)
+        app.setStyleSheet(style_sheet(self.colors))
         self.changed.emit()
 
     @property

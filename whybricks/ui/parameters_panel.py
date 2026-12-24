@@ -20,7 +20,17 @@ from whybricks.python.parameters import (
     read_value,
     write_value,
 )
-from whybricks.ui.widgets import Divider, IconButton, Switch, button, clear_layout, label, scrollable
+from whybricks.ui.widgets import (
+    GUIDE_LINK,
+    Divider,
+    IconButton,
+    Switch,
+    button,
+    clear_layout,
+    guide_link,
+    label,
+    scrollable,
+)
 
 # the hub can't read faster than the program waits
 SEND_INTERVAL = 100
@@ -148,6 +158,8 @@ class ParametersPanel(QWidget):
     send_wanted = Signal(str)
     save_wanted = Signal()
     values_changed = Signal()
+    # a section of it
+    guide_wanted = Signal(str)
 
     def __init__(self) -> None:
         super().__init__()
@@ -173,6 +185,7 @@ class ParametersPanel(QWidget):
         self._list.setSpacing(4)
         layout.addWidget(scrollable(content), 1)
         self._help = label("", "help", rich=True)
+        self._help.linkActivated.connect(lambda link: self.guide_wanted.emit(link.removeprefix(GUIDE_LINK)))
         layout.addWidget(self._help)
         self._undo = button(tr("parameters.undo"), self.undo)
         self._save = button(tr("parameters.save"), self.save_wanted.emit, "primary")
@@ -296,7 +309,7 @@ class ParametersPanel(QWidget):
             b.setVisible(bool(self._parameters))
             b.setEnabled(bool(self.changed))
         if not self._parameters:
-            text = f"{tr('parameters.empty')}<br><br><code>#@param SPEED, KP</code>"
+            text = f"{tr('parameters.empty')}<br><br><code>#@param SPEED, KP</code><br><br>{guide_link('change-numbers-while-the-robot-drives')}"
         elif self.is_live:
             text = tr("parameters.live")
         elif self._can_be_live:
