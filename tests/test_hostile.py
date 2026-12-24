@@ -188,8 +188,10 @@ def test_looking_at_a_project_runs_nothing(window, tmp_path):
     (folder / "main.py").write_text("a = 1\n")
     # this is what happened before
     git.status(folder)
-    assert ran.exists()
-    ran.unlink()
+    if os.name != "nt":
+        # Windows needs another kind of script
+        assert ran.exists()
+        ran.unlink()
 
     window.open_project(folder)
     wait_until(lambda: window.git.blocked is not None)
@@ -217,7 +219,9 @@ def test_hooks_and_included_settings(tmp_path):
     hook = folder / ".git" / "hooks" / "post-index-change"
     hook.parent.mkdir(exist_ok=True)
     hook.write_text("#!/bin/sh\n")
-    assert git.find_commands(folder) is None
+    if os.name != "nt":
+        # Windows runs all of them
+        assert git.find_commands(folder) is None
     hook.chmod(0o755)
     assert git.find_commands(folder).names == ("hooks/post-index-change",)
     hook.unlink()

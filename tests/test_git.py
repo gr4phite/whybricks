@@ -58,11 +58,12 @@ def test_status(tmp_path):
 
 
 def test_commit_only_chosen_files(tmp_path):
-    project = make_project(tmp_path / "a", {"one.py": "", "two.py": "", "*.py": ""})
-    for name in ("one.py", "two.py", "*.py"):
+    # to git, the last one could also mean the first one
+    project = make_project(tmp_path / "a", {"one.py": "", "two.py": "", "[o]ne.py": ""})
+    for name in ("one.py", "two.py", "[o]ne.py"):
         (project / name).write_text("x")
     git.run(project, "add", "two.py")
-    git.commit(project, "-m looks like an option", ["*.py"])
+    git.commit(project, "-m looks like an option", ["[o]ne.py"])
     assert git.status(project).changes == {"one.py": "M", "two.py": "M"}
     assert git.run(project, "log", "-1", "--format=%s").strip() == "-m looks like an option"
 
