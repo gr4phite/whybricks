@@ -8,6 +8,7 @@ import random
 import subprocess
 import sys
 import time
+import weakref
 
 import pytest
 from PySide6.QtCore import QSettings, QUrl
@@ -90,10 +91,13 @@ def test_huge_numbers_can_be_painted(window):
 
 
 def test_errors_while_painting_do_no_harm(app, caplog):
+    painters = []
+
     class Broken(QWidget):
         @paints
         def paintEvent(self, event) -> None:
             painter = QPainter(self)
+            painters.append(weakref.ref(painter))
             painter.save()
             raise OverflowError("broken")
 
@@ -103,6 +107,8 @@ def test_errors_while_painting_do_no_harm(app, caplog):
         # without the decorator, the second one crashes Python
         assert not widget.grab().isNull()
     assert len([r for r in caplog.records if "painting failed" in r.message]) == 1
+    # the error is still in the log, but no painter
+    assert not any(ref() for ref in painters)
 
 
 def test_capabilities_that_make_no_sense():

@@ -3,6 +3,7 @@
 import functools
 import logging
 import time
+import traceback
 from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
@@ -24,5 +25,7 @@ def paints(function: Callable) -> Callable:
             if now - _last.get(function.__qualname__, -QUIET_TIME) >= QUIET_TIME:
                 _last[function.__qualname__] = now
                 logger.error("painting failed in %s", function.__qualname__, exc_info=e)
+            # the painter has to go before the widget, also if somebody keeps the error
+            traceback.clear_frames(e.__traceback__)
 
     return paint
