@@ -19,7 +19,8 @@ You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
 Don't want either? GitHub builds the app for Linux, Windows and macOS after every change. Open the latest
 [build](https://github.com/gr4phite/whybricks/actions/workflows/build.yml?query=is%3Asuccess+branch%3Amain), sign in, and
 the downloads are at the bottom. They aren't signed, so Windows and macOS will be dramatic about it. LEGO's own firmware
-isn't in there either, because only LEGO and Pybricks may share it. To restore that, run the app from source.
+isn't in there either, because only LEGO and Pybricks may share it. To restore that, run the app from source. If there's
+no `macos-arm64` in the list, GitHub had no Mac to spare. The `macos-x86_64` one runs on those too, with Rosetta.
 
 It's made and used on Linux. On Windows and macOS, GitHub runs the tests, but nobody has connected a real hub yet. You
 could be the first.
