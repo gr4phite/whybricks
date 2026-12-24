@@ -14,8 +14,9 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from whybricks.constants import FIRMWARE_VERSION
 from whybricks.hub import ble, usb
 from whybricks.hub import protocol as pb
+from whybricks.hub.guard import guard
 from whybricks.hub.runner import AsyncRunner, UiCaller
-from whybricks.hub.transport import HubConnection
+from whybricks.hub.transport import HubConnection, HubInUseError
 from whybricks.python.modules import CompileError, compile_mpy, compile_multi_mpy
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,17 @@ class Runtime(Enum):
     STARTING_REPL = auto()
     STOPPING = auto()
 
+
+# in seconds
+CHECK_INTERVAL = 5
+# without an answer, this many times in a row
+MAX_SILENT_CHECKS = 2
+# a frozen app should not keep the hub from everybody else
+MAX_FREEZE = 45
+# After this many losses in this many seconds, it is up to the user to try again.
+MAX_LOSSES = 3
+LOSS_TIME = 60
+FIND_AGAIN_TIME = 15
 
 # states that only end when the app is done, whatever status the hub reports
 APP_STATES = (Runtime.LOADING, Runtime.STARTING_REPL, Runtime.STOPPING)
@@ -90,11 +102,23 @@ class HubSession(QObject):
         self._last_flags = 0
         self._last_hub: ble.FoundHub | None = None
         self._user_disconnected = False
+        # when it was lost lately, and the name if it is about to come back
+        self._losses: list[float] = []
+        self._lost = ""
+
+        # shows that the user interface still works
+        self._alive = time.monotonic()
+        self._alive_timer = QTimer(self, interval=1000)
+        self._alive_timer.timeout.connect(self._is_alive)
+        self._alive_timer.start()
 
         # used on the asyncio thread only
         self._stdin: asyncio.Queue[str] = asyncio.Queue()
         self._checksums: asyncio.Queue[int] | None = None
         self._stdin_task: asyncio.Task | None = None
+        self._check_task: asyncio.Task | None = None
+        self._open_task: asyncio.Task | None = None
+        self._heard = 0.0
 
         # A program can be over before the hub gets to tell us that it started.
         # The hub does not repeat an unchanged status, so stop waiting for it.
@@ -127,7 +151,7 @@ class HubSession(QObject):
         scanner = ble.HubScanner(pb.PYBRICKS_SERVICE, on_change)
         try:
             await scanner.start()
-            hub = await asyncio.wait_for(found, 15)
+            hub = await asyncio.wait_for(found, FIND_AGAIN_TIME)
         except TimeoutError as e:
             raise ble.ConnectFailedError("hub not found") from e
         finally:
@@ -143,6 +167,7 @@ class HubSession(QObject):
 
     async def _open(self, connecting, quiet: bool = False) -> None:
         connection = None
+        self._open_task = asyncio.current_task()
         try:
             connection = await connecting
             decoder = codecs.getincrementaldecoder("utf-8")("replace")
@@ -153,16 +178,58 @@ class HubSession(QObject):
             self._ui(lambda: self._did_connect(connection))
             await connection.start()
             self._stdin_task = asyncio.create_task(self._pump_stdin(connection))
+            self._check_task = asyncio.create_task(self._keep_checking(connection))
+        except asyncio.CancelledError:
+            # the app closes
+            if connection:
+                connection.on_disconnect = lambda: None
+                await connection.disconnect()
+            raise
         except Exception as e:
             logger.warning("could not connect", exc_info=e)
             if connection:
                 connection.on_disconnect = lambda: None
                 await connection.disconnect()
             self._ui(lambda err=e: self._did_fail_to_connect(err, quiet))
+        finally:
+            self._open_task = None
+
+    async def _keep_checking(self, connection: HubConnection) -> None:
+        """Ends connections that only exist on one side.
+
+        The system doesn't always tell that a hub is gone, for example after the computer slept.
+        """
+        silent = 0
+        while connection.is_connected:
+            await asyncio.sleep(CHECK_INTERVAL)
+            guard.ping()
+            if time.monotonic() - self._alive > MAX_FREEZE:
+                logger.error("the app does not respond, so it lets go of the hub")
+                break
+            # downloads and other commands notice it themselves
+            if self.runtime in APP_STATES or time.monotonic() - self._heard < CHECK_INTERVAL:
+                silent = 0
+                continue
+            try:
+                await connection.check()
+                silent = 0
+            except pb.DisconnectedError:
+                break
+            except Exception as e:
+                silent += 1
+                logger.warning("the hub does not answer: %r", e)
+                if silent >= MAX_SILENT_CHECKS:
+                    break
+        # not in this task, because that one ends together with the connection
+        self.runner.submit(connection.disconnect())
+
+    def _is_alive(self) -> None:
+        self._alive = time.monotonic()
 
     def _did_connect(self, connection: HubConnection) -> None:
         self._connection = connection
         self._user_disconnected = False
+        self._lost = ""
         self.info = info = connection.info
         self._last_flags = 0
         self.runtime = Runtime.UNKNOWN
@@ -181,6 +248,10 @@ class HubSession(QObject):
 
     def _did_fail_to_connect(self, err: Exception, quiet: bool) -> None:
         self._reset()
+        lost, self._lost = self._lost, ""
+        if lost:
+            self.alert.emit("connection_lost", {"hub": lost})
+            return
         if quiet:
             return
         match err:
@@ -192,7 +263,7 @@ class HubSession(QObject):
                 self.alert.emit("connect_failed", {})
             case usb.AccessDeniedError():
                 self.alert.emit("usb_access_denied", {})
-            case usb.AlreadyInUseError():
+            case HubInUseError():
                 self.alert.emit("usb_in_use", {})
             case usb.NotPybricksError():
                 self.alert.emit("usb_not_pybricks", {})
@@ -209,9 +280,10 @@ class HubSession(QObject):
         self.runner.submit(self._connection.disconnect())
 
     def _handle_disconnect(self, connection: HubConnection) -> None:
-        if self._stdin_task:
-            self._stdin_task.cancel()
-            self._stdin_task = None
+        for task in (self._stdin_task, self._check_task):
+            if task:
+                task.cancel()
+        self._stdin_task = self._check_task = None
         self._ui(lambda: self._did_disconnect(connection))
 
     def _did_disconnect(self, connection: HubConnection) -> None:
@@ -223,7 +295,18 @@ class HubSession(QObject):
         self._reset()
         # a command that was in progress shows its own message
         if not expected and not busy and transport == Transport.BLUETOOTH:
+            self._get_back(name)
+
+    def _get_back(self, name: str) -> None:
+        """Robots drive out of reach and come back. Only tells the user if that doesn't work."""
+        now = time.monotonic()
+        self._losses = [t for t in self._losses if now - t < LOSS_TIME] + [now]
+        if len(self._losses) > MAX_LOSSES:
+            self._losses.clear()
             self.alert.emit("connection_lost", {"hub": name})
+            return
+        self._lost = name
+        self.reconnect_bluetooth()
 
     def _reset(self) -> None:
         self._connection = None
@@ -241,18 +324,33 @@ class HubSession(QObject):
 
     def shutdown(self) -> None:
         """Hubs stay connected and can't be found again unless we disconnect."""
+        self._user_disconnected = True
+        # Python can delete this on another thread, and Qt crashes if a timer still runs then
+        self._alive_timer.stop()
+        self._settle_timer.stop()
+        if self.link == Link.CONNECTING:
+            try:
+                self.runner.submit(self._stop_opening()).result(12)
+            except Exception as e:
+                logger.warning("could not stop connecting: %s", e)
         if self._connection:
             connection, self._connection = self._connection, None
             try:
-                self.runner.submit(connection.disconnect()).result(5)
+                self.runner.submit(connection.disconnect()).result(12)
             except Exception as e:
                 logger.warning("could not disconnect: %s", e)
+
+    async def _stop_opening(self) -> None:
+        if task := self._open_task:
+            task.cancel()
+            await asyncio.wait({task})
 
     # events from the hub, on the asyncio thread
 
     def _handle_event(self, data: bytes, decoder: codecs.IncrementalDecoder) -> None:
         if not data:
             return
+        self._heard = time.monotonic()
         match data[0]:
             case pb.Event.STATUS_REPORT if len(data) >= 5:
                 flags, slot = pb.parse_status_report(data)
@@ -442,6 +540,7 @@ class HubSession(QObject):
 
     async def reset_in_update_mode(self) -> None:
         """Restarts the hub, which disconnects it."""
+        self._user_disconnected = True
         if self._connection:
             await self._connection.write_command_without_reply(pb.reset_in_update_mode())
 

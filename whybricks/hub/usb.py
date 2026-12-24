@@ -16,7 +16,7 @@ from serial.tools import list_ports
 
 from whybricks.hub import protocol as pb
 from whybricks.hub.cobs import Decoder, encode
-from whybricks.hub.transport import HubConnection
+from whybricks.hub.transport import HubConnection, HubInUseError
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ class AccessDeniedError(Exception):
     """The operating system does not let us use the device."""
 
 
-class AlreadyInUseError(Exception):
+class AlreadyInUseError(HubInUseError):
     """Another app is using the device."""
 
 
@@ -209,6 +209,9 @@ class UsbHubConnection(HubConnection):
         async with self._write_lock:
             self._tag = (self._tag + 1) & 0xFF
             await self._write(encode(bytes([OUT_COMMAND, self._tag]) + data))
+
+    async def check(self) -> None:
+        await self._read(pb.SOFTWARE_REVISION)
 
     async def disconnect(self) -> None:
         if self._reader:

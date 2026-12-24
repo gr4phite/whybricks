@@ -9,6 +9,10 @@ from whybricks.hub.protocol import DisconnectedError, HubInfo
 T = TypeVar("T")
 
 
+class HubInUseError(Exception):
+    """Another app is connected to this hub."""
+
+
 class HubConnection:
     """A connected hub.
 
@@ -40,6 +44,10 @@ class HubConnection:
         raise NotImplementedError
 
     async def write_uart(self, data: bytes) -> None:
+        raise NotImplementedError
+
+    async def check(self) -> None:
+        """Asks the hub something, to see if it is still there. Raises an error if not."""
         raise NotImplementedError
 
     async def disconnect(self) -> None:

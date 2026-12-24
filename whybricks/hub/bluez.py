@@ -41,6 +41,13 @@ async def remove_device(address: str) -> None:
             await _call(props["Adapter"], "org.bluez.Adapter1", "RemoveDevice", "o", path)
 
 
+async def disconnect_device(address: str) -> None:
+    """Also works if another process connected it."""
+    for path, props in (await get_devices()).items():
+        if props["Address"] == address and props.get("Connected"):
+            await _call(path, "org.bluez.Device1", "Disconnect")
+
+
 async def power_on() -> None:
     for path in await _get_objects("org.bluez.Adapter1"):
         await _call(

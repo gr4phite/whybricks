@@ -1,10 +1,16 @@
+import signal
+import subprocess
+import sys
+import time
+
 import pytest
 
-from tests.conftest import wait_until
+from tests.conftest import SessionDriver, wait_until
 from tests.fake_bluez import echo, forever
-from whybricks.hub import ble
+from whybricks.hub import ble, session
 from whybricks.hub import protocol as pb
-from whybricks.hub.session import Link, Runtime
+from whybricks.hub.guard import is_in_use
+from whybricks.hub.session import HubSession, Link, Runtime
 
 
 def test_scan_shows_name_and_type_before_connecting(bluez, driver):
@@ -112,12 +118,149 @@ def test_losing_the_hub_and_reconnecting(bluez, driver):
     driver.wait_for(Runtime.RUNNING)
 
     bluez.call(hub.disconnect)
-    wait_until(lambda: driver.session.link == Link.DISCONNECTED)
-    assert driver.alert_names == ["connection_lost"]
-
-    driver.session.reconnect_bluetooth()
-    # the program kept running without us
+    wait_until(lambda: driver.session.link == Link.CONNECTING)
+    # it comes back by itself, and the program kept running without us
     driver.wait_for(Runtime.RUNNING)
+    assert not driver.alerts
+
+
+def test_losing_the_hub_for_good(bluez, driver, monkeypatch):
+    monkeypatch.setattr("whybricks.hub.session.FIND_AGAIN_TIME", 1)
+    hub = bluez.add_hub()
+    driver.connect()
+
+    def vanish():
+        hub.disconnect()
+        hub.advertising = False
+
+    bluez.call(vanish)
+    wait_until(lambda: driver.alerts)
+    assert driver.alert_names == ["connection_lost"] and driver.session.link == Link.DISCONNECTED
+
+    hub.advertising = True
+    driver.session.reconnect_bluetooth()
+    driver.wait_for(Runtime.IDLE)
+
+
+def test_bad_connection_does_not_try_forever(bluez, driver):
+    hub = bluez.add_hub()
+    driver.connect()
+    for _ in range(session.MAX_LOSSES):
+        bluez.call(hub.disconnect)
+        wait_until(lambda: driver.session.link == Link.CONNECTING)
+        driver.wait_for(Runtime.IDLE)
+    assert not driver.alerts
+    bluez.call(hub.disconnect)
+    wait_until(lambda: driver.alerts)
+    assert driver.session.link == Link.DISCONNECTED
+
+
+def test_hub_that_is_gone_without_a_word(bluez, driver, monkeypatch):
+    """The system still calls it connected, for example after the computer slept."""
+    monkeypatch.setattr(ble, "COMMAND_TIMEOUT", 0.3)
+    monkeypatch.setattr(session, "CHECK_INTERVAL", 0.1)
+    hub = bluez.add_hub()
+    driver.connect()
+    # asking doesn't disturb a hub that is fine
+    wait_until(lambda: hub.reads > 10)
+    assert driver.session.runtime == Runtime.IDLE and not driver.alerts
+    hub.is_silent = True
+    wait_until(lambda: driver.session.link == Link.CONNECTING)
+    hub.is_silent = False
+    driver.wait_for(Runtime.IDLE)
+
+
+def test_frozen_app_lets_go(bluez, driver, monkeypatch):
+    monkeypatch.setattr(session, "CHECK_INTERVAL", 0.1)
+    monkeypatch.setattr(session, "MAX_FREEZE", 1.5)
+    hub = bluez.add_hub()
+    driver.connect()
+    # without any events
+    deadline = time.monotonic() + 10
+    while hub.connected and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not hub.connected
+    # and if it was only busy, it goes on
+    wait_until(lambda: driver.session.link == Link.CONNECTING)
+    driver.wait_for(Runtime.IDLE)
+    assert hub.connected
+
+
+APP = """
+import os, sys, time
+from PySide6.QtCore import QCoreApplication
+from tests.conftest import SessionDriver
+from whybricks.hub.runner import AsyncRunner
+from whybricks.hub.session import HubSession
+app = QCoreApplication([])
+SessionDriver(HubSession(AsyncRunner())).connect()
+print("connected", flush=True)
+time.sleep(60)
+"""
+
+
+@pytest.mark.parametrize("sign", [signal.SIGKILL, signal.SIGSEGV] if sys.platform == "linux" else [])
+def test_crashed_app_lets_go(bluez, driver, sign):
+    """Without help, BlueZ would keep the hub, and no other computer could find it."""
+    hub = bluez.add_hub()
+    app = subprocess.Popen([sys.executable, "-c", APP], stdout=subprocess.PIPE, text=True)
+    try:
+        assert app.stdout.readline() == "connected\n"
+        assert hub.connected and is_in_use(hub.address)
+        app.send_signal(sign)
+        wait_until(lambda: not hub.connected)
+    finally:
+        app.kill()
+        app.communicate()
+    # what it left behind doesn't stop others
+    driver.connect()
+
+
+def test_guard_of_an_app_that_hangs(bluez, driver):
+    hub = bluez.add_hub()
+    driver.scan()
+    bluez.do(hub.connect())
+    guard = subprocess.Popen(
+        [sys.executable, "-I", "-m", "whybricks.hub.guard", "2"], stdin=subprocess.PIPE, bufsize=0
+    )
+    try:
+        for _ in range(6):
+            guard.stdin.write(f"{hub.address}\n".encode())
+            time.sleep(0.5)
+        assert hub.connected
+        wait_until(lambda: not hub.connected)
+        # a hub that was disconnected normally is not its business
+        guard.stdin.write(b"\n")
+        bluez.do(hub.connect())
+        guard.stdin.close()
+        assert guard.wait(10) == 0
+        assert hub.connected
+    finally:
+        guard.kill()
+
+
+def test_two_apps_do_not_share_a_hub(bluez, driver):
+    hub = bluez.add_hub()
+    driver.connect()
+    other = SessionDriver(HubSession(driver.session.runner))
+    other.session.connect_bluetooth(other.scan()[0])
+    wait_until(lambda: other.alerts)
+    assert other.alert_names == ["usb_in_use"]
+    assert hub.connected and driver.session.runtime == Runtime.IDLE
+
+    driver.session.disconnect_hub()
+    wait_until(lambda: driver.session.link == Link.DISCONNECTED)
+    other.connect()
+    other.session.shutdown()
+
+
+def test_closing_the_app_while_it_connects(bluez, driver):
+    hub = bluez.add_hub()
+    hub.hang_on_connect = 1
+    driver.session.connect_bluetooth(driver.scan()[0])
+    wait_until(lambda: not hub.hang_on_connect)
+    driver.session.shutdown()
+    assert not hub.connected and not is_in_use(hub.address)
 
 
 def test_turning_off_the_hub_is_not_an_error(bluez, driver):
@@ -253,9 +396,13 @@ def test_many_connections(bluez, driver):
         driver.run()
         wait_until(lambda: "hello" in driver.output)
         if i % 2:
-            driver.session.disconnect_hub()
-        else:
             bluez.call(hub.disconnect)
+            wait_until(lambda: driver.session.link != Link.CONNECTED)
+            # by itself, until it was too often
+            wait_until(
+                lambda: driver.session.runtime == Runtime.IDLE or driver.session.link == Link.DISCONNECTED
+            )
+        driver.session.disconnect_hub()
         wait_until(lambda: driver.session.link == Link.DISCONNECTED)
     assert set(driver.alert_names) <= {"connection_lost"}
 

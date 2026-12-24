@@ -46,6 +46,10 @@ def wait_until(condition, timeout: float = 10) -> None:
 def bluez(tmp_path, monkeypatch):
     if not shutil.which("dbus-daemon"):
         pytest.skip("needs dbus-daemon")
+    # hubs have the same address in each test, and tests can run at the same time
+    locks = tmp_path / "run"
+    locks.mkdir(mode=0o700)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(locks))
     fake = FakeBlueZ()
     monkeypatch.setenv("DBUS_SYSTEM_BUS_ADDRESS", fake.start(tmp_path))
     yield fake

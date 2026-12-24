@@ -199,11 +199,19 @@ def test_go_to_error_in_other_file(bluez, window):
     assert window.editor_panel.editor.textCursor().selectedText() == "y = = 2"
 
 
-def test_reconnect_button(bluez, window):
+def test_reconnect_button(bluez, window, monkeypatch):
+    monkeypatch.setattr("whybricks.hub.session.FIND_AGAIN_TIME", 1)
     hub = bluez.add_hub()
     connect(window)
-    bluez.call(hub.disconnect)
+
+    def vanish():
+        hub.disconnect()
+        hub.advertising = False
+
+    # it tries by itself first
+    bluez.call(vanish)
     wait_until(lambda: window.toaster.get("connection"))
+    hub.advertising = True
     window.toaster.get("connection").content.itemAt(1).layout().itemAt(0).widget().click()
     wait_until(lambda: window.session.runtime == Runtime.IDLE)
 

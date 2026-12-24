@@ -86,6 +86,7 @@ class FakeHub:
         self.commands: list[bytes] = []
         self.memory = bytearray()
         self.program_size = 0
+        self.reads = 0
         self.advertising = True
         self.connected = False
         self.notifying: set[str] = set()
@@ -102,6 +103,8 @@ class FakeHub:
         self.ignore_commands = False
         self.stale_services = False
         self.drop_status = False
+        # still connected as far as BlueZ knows, but there is no answer
+        self.is_silent = False
 
     # what BlueZ knows about the device
 
@@ -225,6 +228,7 @@ class FakeHub:
             self.notify(pb.PYBRICKS_COMMAND_EVENT, status)
 
     def read(self, uuid: str) -> bytes:
+        self.reads += 1
         return {
             pb.FIRMWARE_REVISION: self.firmware.encode(),
             pb.SOFTWARE_REVISION: self.profile.encode(),
@@ -527,6 +531,8 @@ class FakeBlueZ:
                 hub.disconnect()
             case "ReadValue" | "WriteValue" | "StartNotify" | "StopNotify":
                 uuid = self.objects[msg.path]["org.bluez.GattCharacteristic1"]["UUID"].value
+                if hub.is_silent:
+                    await asyncio.sleep(3600)
                 if msg.member == "ReadValue":
                     return "ay", [hub.read(uuid)]
                 if msg.member == "WriteValue":

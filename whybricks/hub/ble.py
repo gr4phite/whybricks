@@ -19,7 +19,8 @@ from bleak.exc import (
 )
 
 from whybricks.hub import protocol as pb
-from whybricks.hub.transport import HubConnection
+from whybricks.hub.guard import guard, make_lock
+from whybricks.hub.transport import HubConnection, HubInUseError
 
 logger = logging.getLogger(__name__)
 
@@ -214,6 +215,8 @@ async def turn_on_bluetooth() -> None:
 class BleHubConnection(HubConnection):
     def __init__(self, device: BLEDevice, name: str):
         super().__init__()
+        self._address = device.address
+        self._lock = make_lock(device.address)
         self.info.name = pb.clean_name(name or device.name or "") or "Pybricks Hub"
         self._client = BleakClient(
             device, disconnected_callback=lambda _: self._handle_closed(), timeout=CONNECT_TIMEOUT
@@ -221,6 +224,9 @@ class BleHubConnection(HubConnection):
 
     async def open(self) -> None:
         """Connects and learns how to talk to the hub."""
+        if not self._lock.tryLock(0):
+            raise HubInUseError(self.info.name)
+        guard.watch(self._address)
         try:
             await self._client.connect()
             async with asyncio.timeout(HANDSHAKE_TIMEOUT):
@@ -296,6 +302,13 @@ class BleHubConnection(HubConnection):
             except BleakError as e:
                 raise self._explain(e) from e
 
+    async def check(self) -> None:
+        async with self._write_lock:
+            try:
+                await self._read(pb.SOFTWARE_REVISION)
+            except BleakError as e:
+                raise self._explain(e) from e
+
     def _explain(self, err: BleakError) -> Exception:
         return err if self._client.is_connected else pb.DisconnectedError()
 
@@ -306,7 +319,29 @@ class BleHubConnection(HubConnection):
         except (BleakError, OSError, EOFError, TimeoutError) as e:
             logger.warning("disconnecting was not clean: %s", e)
         finally:
-            self._handle_closed()
+            try:
+                await self._make_sure()
+            finally:
+                self._handle_closed()
+
+    async def _make_sure(self) -> None:
+        """BlueZ can still have a connection that bleak gave up on, and then nobody else finds the hub."""
+        if sys.platform != "linux" or not self._lock.isLocked():
+            return
+
+        from whybricks.hub import bluez
+
+        try:
+            async with asyncio.timeout(3):
+                await bluez.disconnect_device(self._address)
+        except Exception as e:
+            logger.warning("the hub could still be connected: %r", e)
+
+    def _handle_closed(self) -> None:
+        if self._lock.isLocked():
+            self._lock.unlock()
+            guard.forget()
+        super()._handle_closed()
 
 
 async def connect(hub: FoundHub, on_attempt: Callable[[int], None] = lambda n: None) -> BleHubConnection:
